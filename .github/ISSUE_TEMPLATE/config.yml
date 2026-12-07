@@ -1,0 +1,14 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 用户手册与常见问题 / User Manual & FAQ
+    url: https://github.com/huanxin886/PetitMeow/blob/main/docs/zh/user/manual.md
+    about: 首次配置、任务说明与常见问题排查（简体中文）/ First-time setup, task guide & FAQ (English：docs/en/user/manual.md)
+  - name: User Manual & FAQ (English)
+    url: https://github.com/huanxin886/PetitMeow/blob/main/docs/en/user/manual.md
+    about: Complete English guide covering Shizuku/Root/Accessibility setup, calibration, MCP, BYOK AI, and troubleshooting.
+  - name: 后端配置说明 / Backend Setup Guide
+    url: https://github.com/huanxin886/PetitMeow/blob/main/docs/zh/user/setup-backends.md
+    about: Shizuku / Root 后台虚拟屏与无障碍前台模式配置及 Android 14–16 权限说明（English：docs/en/user/setup-backends.md）
+  - name: 本地 MCP 服务指南 / Local MCP Server Guide
+    url: https://github.com/huanxin886/PetitMeow/blob/main/docs/zh/user/mcp-guide.md
+    about: 48 个工具、5 个只读资源、adb forward 隧道与安全门禁说明（English：docs/en/user/mcp-guide.md）

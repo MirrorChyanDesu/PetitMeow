@@ -1,0 +1,90 @@
+# 更新日志
+
+**简体中文** · [English](CHANGELOG.en.md)
+
+[返回首页](README.md) · [用户手册](docs/zh/user/manual.md) · [构建指南](BUILDING.md)
+
+> **版本编号说明**：本仓库基于 `MaaFwApp` 二次开发（完整保留 `AGPL-3.0-only` 许可与上游署名），现已整理为干净的单提交基线，并通过 `VERSION_CODE_OFFSET = 560` 保持 `versionCode` 与 `v0.2.3-preview.<YYYYMMDD>.<build>` 严格单调递增（高于此前已发布的预览版 `553`/`554`）；首个正式 Git Tag 须 `>= v0.2.3`。下方 `0.1.0` 与 `0.2.0` 对应星布喵独立分叉后的历史里程碑与资源包版本（`resource/manifest.json`）。
+
+## [待发布]
+
+### 📚 文档
+
+- (双语文档) 参考 `architect9331/MaaPetit` 的视觉排版与章节结构，全面重写并补齐中英双语根目录文档（`README`、`CHANGELOG`、`BUILDING`）及 `docs/` 专项手册。
+- (社区模板) 新增 `.github/ISSUE_TEMPLATE/`（Bug 反馈、功能建议、机型校准与模板补采、文档改进与 `config.yml`）与 `.github/PULL_REQUEST_TEMPLATE.md` 标准化中英双语预设模板。
+- (资产校正) 同步文档中过期的 `bubble_quote` / `dialogue_text` 锚点 ROI 坐标，并将鱼影模型路径统一更正为 `resource/model/detect/fishing/fish_n_640.onnx`。
+
+### 🔧 CI 与工程
+
+- (目录规整) 将 6 个内部 Gradle 辅助子模块收拢至 `modules/`（`settings.gradle.kts` 保持原模块坐标不变），将 MCP stdio 代理脚本移入 `scripts/mcp/`，并将 `docs/` 分类整理为 `zh/{user,dev}` 与 `en/{user,dev}`（附 `docs/README.md` 双语总导航）；`THIRD_PARTY_NOTICES.md` 三副本同步修正 `resource/model/detect/fishing/fish_n_640.onnx` 路径。
+- (历史整合) 整合为干净的单初始 GPG 签名提交（保留完整 `AGPL-3.0-only` 许可与上游署名），新增 `VERSION_CODE_OFFSET = 560` 防止 `versionCode` 与预览版号降级，并将 MCP 代理单测纳入 CI。
+- (仓库清理) 归档本地调试样本目录 `samples/`、构建输出 `dist/` 以及已废弃的上游 `MaaFwApp` 模板文件。
+- (忽略规则) 扩展 `.gitignore`，补充本地签名密钥与凭据文件、Gradle/NDK/CMake 构建产物、抓帧缓存与临时文件拦截规则。
+
+## [0.2.3-preview.20261207.553] - 2026-12-07
+
+### ✨ 新功能
+
+- (本地 MCP 服务) 新增零第三方 HTTP 依赖、默认关闭的本地 Streamable HTTP（JSON-RPC 2.0）控制桥 `mcp/`（默认监听 `127.0.0.1:18421`，支持 opt-in 局域网），强制拒绝任意 `Origin`、校验 `Host` 白名单、禁用 HTTP 3xx 重定向，采用 256-bit 恒定时间 Bearer 令牌与独立 `specialUse` 前台服务；配套纯 Python 3 标准库 PC stdio 代理 `scripts/mcp/petitmeow_mcp_proxy.py` 与 `ai/skills/` 技能说明。（`e8b6a80`） @huanxin886
+- (能力内核) 新增无协议业务能力层 `capability/`，统一暴露 **48 个工具**（`READ_ONLY` 12 / `CONFIG_WRITE` 13 / `VIRTUAL_DISPLAY_CONTROL` 23，三档热生效）与 **5 个只读资源**，提供 AIDL `94..104` 文件型截帧、`UidMasker` 右下角 UID 遮黑、20 份自动配置备份轮转、原子批量配置编辑、`OfflineOcrEngine`（MaaFramework PP-OCRv6）与 `AgentProbeBridge`。（`e8b6a80`） @huanxin886
+- (BYOK AI 助手) 新增与 MCP **彻底解耦、默认关闭**的内置 BYOK AI 助手 `ai/`：使用 AndroidKeyStore `AES/GCM/NoPadding` 加密保存用户自有 API Key（排除出云备份与换机迁移）、禁用重定向、通过 `MaaFloatingNoticeDialog` 完成知情同意；支持 `PendingToolApproval` 人工确认对话、一键脱敏日志诊断、公告兑换码提取以及默认关闭的 UID 遮黑 VLM 慢通路兜底（硬拦截 CAPTCHA、付费与登出）。（`e8b6a80`） @huanxin886
+- (离线视觉探针) 为 `libpetit_agent.so` 新增离线 `--probe` 命令行模式（6 项视觉探测操作，NDK 29 16KB 页对齐），便于无实机侵入下批量回归模板与分割算法。（`e8b6a80`） @huanxin886
+- (结构化实时日志) 新增 stdout `@@PETIT:INFO|OK|WARN|ERR@@` 结构化日志通道并接入默认进度页，覆盖全部 24 个 C++ 自定义动作的中文实时进度、心跳、汇总、取消状态与计数器。（`072219e`） @huanxin886
+- (自动拾取) 完成移动端自动拾取/采集（对应桌面端自动 `[F]`）：新增不透明炭棕胶囊检测器 + OCR 门控 + 扩展安全交互词表（含「采摘 / 摇树 / 挖掘」）。（`072219e`） @huanxin886
+- (可选匿名诊断) 引入默认关闭（opt-in）的 `sentry-android-core` `8.58.0` 崩溃与失败诊断上报（兼容自建 GlitchTip），强制禁用 `auto-init`、零截图/零附件（`failure_attachments_sample_rate = 0.0`）、本地 PII 脱敏并配备知情同意弹窗。（`072219e`） @huanxin886
+
+### 🚀 优化
+
+- (原生手游模板) 在 `MaaFwVirtualDisplay`（`1280×720`）上系统采图，累计将 **17/37** 张模板替换为原生手游裁图：首批完成 14 张（含全部 `fishing/` 与 `nav/` 模板，C++ 探针 `112/112 PASS`），随后新增 3 张原生对话模板（`0/194 FP`），并同步 `camera_drag_center (660, 290)`、`jump_button (992, 411)`、`bubble_quote` 与 `dialogue_text` 等实机锚点。（`072219e`、`e8b6a80`） @huanxin886
+- (自动钓鱼与防干扰) 移植弹性 HSV 连通域「友邻来电」检测器（`0/199 FP`）并在钓鱼/巡逻任务中接入 1.5s 节流自动挂断；收紧月卡推广遮罩弹窗拦截；新增单指浮漂瞄准摇杆与取消滑动、工具栏帧差防误触星湾图标、抛竿按钮金环咬钩兜底（`0/149 FP`）、0.42s 蓄力松手捕虫/钳子赶海与竞争边距校验、分段 `drag_camera`、摇杆遮罩及沙滩采集物转向。（`072219e`、`e8b6a80`） @huanxin886
+- (界面交互) 将 `RunLogPanel` 底部停靠到 `TaskWorkspace`（支持全屏/分屏/折叠切换与底部折叠摘要栏），并在 `RunLogRows` 中将任务间尾部 `Info` 进度行归入下一张任务卡；将欢迎公告由底部弹窗改为居中悬浮 `MaaAnnouncementDialog`（1085/1085 i18n 键一致）。（`1591900`） @huanxin886
+- (更新与合规) 应用内更新源默认指向 GitHub Releases（未配置 RID 时置灰不可选通道）；随包内嵌完整 `AGPL-3.0-only` `LICENSE` 与 `THIRD_PARTY_NOTICES.md`，支持原生 Compose `MaaFloatingNoticeDialog` 查阅；移除 `resource/interface.json` 欢迎语与任务描述中的 PC 键帽措辞。（`072219e`、`3db9737`） @huanxin886
+
+### 🐛 Bug 修复
+
+- (启动白屏误判) 修复 `image_match.cpp` `CCoeffNormed` 中 IEEE-754 float32 截断与积分图相消导致纯白（255）启动闪屏误得 `+1.0` 的缺陷：全 3 条路径补齐最小方差守卫，要求 `TemplateHudProbe::rod_match_score` 局部标准差 `>= 12`；加固 `PetitStartGame` 对健康忠告/加载文本/隐私协议/进服公告的拦截，仅在非白屏（中心标准差 `>= 18` 且已点击进入或耗时 `>= 8s`）时允许纯图标 HUD 兜底（C++ 单测 34/34 PASS）。（`1591900`） @huanxin886
+- (日常任务适配) 适配手机端布局下的手机菜单入口、多尺度 UI 模板匹配与礼包码兑换流程，补齐 `test_v2_tasks.cpp` 与 `CoordMathTest.kt` 回归用例。（`9e34a9c`） @huanxin886
+- (特权后端竞态) 修复 `ProcessServiceConnectorBackend.kt` 写入 `activeLaunch` 前即启动连接协程的竞态条件，改为惰性启动。（`7ed2cca`） @huanxin886
+- (能力层与 AI 修复) 修复 `RoutingRunnerPort.start()` 状态同步竞态、`AiChatOrchestrator` 的 `tool_calls` 闭包与 `CancellationException` 传播问题，以及 C++ 路径反斜杠穿越校验与月卡推广弹窗误判。（`e8b6a80`） @huanxin886
+
+### 📚 文档
+
+- (资产与工作流文档) 新增 [docs/zh/dev/mobile-asset-and-nav-index.md](docs/zh/dev/mobile-asset-and-nav-index.md)（37 张模板资产索引与导航架构对比）、[docs/zh/dev/ci-workflows.md](docs/zh/dev/ci-workflows.md)（CI/CD 与审批门禁说明）与 [docs/zh/user/mcp-guide.md](docs/zh/user/mcp-guide.md)（48 工具 + 5 资源使用指南）。（`072219e`、`3db9737`、`e8b6a80`） @huanxin886
+
+### 🔧 CI 与工程
+
+- (完整 CI/CD 流水线) 新增 `_build-and-check.yml`（复用校验/编译/打包）、`ci.yml`（push 自动构建）、`pr-check.yml`（`environment: pr-approval` 人工审批门禁、零 Secrets）、`nightly-preview.yml`（每日 03:00 UTC+8 条件兜底预发布）、`release.yml`（正式 Tag 强签名发版）以及 `scripts/ci_preview_version.py` 及其单元测试。（`3db9737`） @huanxin886
+- (推送自动预发布) `ci.yml` 在 `main` push 构建完成后零重复编译自动发布 GitHub Pre-release（幂等更新并写入 `<!-- petitmeow-commit: <sha> -->` 标记），`nightly-preview.yml` 自动跳过已发布提交。（`959a092`） @huanxin886
+- (跨平台与换行符修复) 修复 `build-agent.ps1` / `build-resource-pack.ps1` 在 Linux `pwsh` 下的反斜杠路径、剥离 `build-agent.ps1` 既有 UTF-8 BOM 并加入跨平台 16KB（`0x4000`）ELF `PT_LOAD` 对齐校验；新增 `.gitattributes` 锁定 `keys.txt`、`data/*.json`、三份 `THIRD_PARTY_NOTICES.md`、`gradlew` 与 `*.sh` 为 LF，并在 `BuildSettings.kt` 中优先采纳 `-Pbuild.releaseAbi`；以 `PETIT_REPO_RESOURCE_DIR` 替换 C++ 单测中的硬编码 Windows 路径；CI 改用预装 Android `cmdline-tools`（替代 `setup-android@v3`）并固定 `sdkmanager` 包名为 `platforms;android-37.0` 与 `build-tools;36.1.0`。（`3db9737`、`614a5a8`、`a3c9507`、`355f250`、`15c28cc`） @huanxin886
+
+## [0.2.0] - 2026-12-06
+
+### ✨ 新功能
+
+- (任务矩阵扩展) 将 MAA PI V2 资源包扩展至 **5 大分组、25 项任务、5 套一键预设、97 个选项**与 **51 个校准槽位**（18 点位 + 33 ROI，10 个校准分类 Chip，1081/1081 i18n 键一致）。（`f01a3ca`） @huanxin886
+- (进服状态机) 升级 `PetitStartApp` → `PetitStartGame` 状态机：点击「开始游戏」与「进入游戏/点击进入」、支持热更新/重启自动重拉起、遇登录/短信验证弹窗安全暂停、关闭进服弹窗，连续 2 帧确认主世界 HUD 后方才成功。（`f01a3ca`） @huanxin886
+- (C++20 Agent 全面扩展) 扩展至 24 个自定义动作（宿主机单测 33/33 PASS，`arm64-v8a` 16KB 页对齐）：
+  - 多指 `VirtualJoystick`（`contact 0` 摇杆、`contact 1` 镜头拖动、`contact 2` 动作按键、RAII `TouchGuard` 与无障碍单指降级）。
+  - 全套日常领奖（飞件箱、活动中心消费词拦截、络米足迹、万象收藏图鉴、星空街市日常、内置 11 个公测兑换码、友邻 NPC 对话）。
+  - 海岸 / 河道 / 星空街市绕桥巡逻钓鱼、多光照水域与鱼影融合（解除 `B-G >= 12` 硬锁），以及 `NeuralNetworkDetect` 接入 `model/detect/fishing/fish_n_640.onnx`。
+  - 定时双道防涉水沙滩赶海、3D 信标寻路、11 级优先级综合常驻探索辅助（烹饪 / 拾取 / 捕虫 / 钳子 / 30 FPS 节拍演奏 / 自动收线）与 `PetitInspectUI` 离线诊断快照。（`f01a3ca`） @huanxin886
+
+### 🚀 优化
+
+- (30 FPS 锁帧调优) 在 `GameFpsWatcher` 中静音 `<30 FPS` 低帧率警告（保留实时 FPS 显示），并将 `TapHoldPolicy` 的 `PAD_BELOW_FPS` 从 `30f` 下调至 `18f`。（`f01a3ca`） @huanxin886
+- (切页流畅度) 将 `ResourcePackManager.isCustomPackInstalled()` 与 `ThermalPreferences.load()` 移至 `Dispatchers.IO` 并改用 `collectAsStateWithLifecycle()`；首帧 350ms 后常驻 4 个顶层 `HorizontalPager` 页签消除切换掉帧；仅在 `ACCESSIBILITY` 后端注册 `MediaProjection` 启动器；将 debug Compose tracing 收到 `-PenableComposeTracing=true` 开关后。（`bc1d4fd`） @huanxin886
+
+### 🔧 CI 与工程
+
+- (NDK 29 与默认包名) `scripts/build-agent.ps1` 优先选择 **Android NDK 29+（LLVM 20）**，避免 NDK 27（LLVM 18）`llvm-strip` 破坏 `patchelf` 处理后的 `libopencv_world4.so` 16KB `PT_LOAD` 对齐；将 `PetitStartApp` / `PetitStopApp` 默认包名设为实测国服包名 `com.miHoYo.Planet`。（`bc1d4fd`） @huanxin886
+
+## [0.1.0] - 2026-12-06
+
+### ✨ 新功能
+
+- (Android MVP 首发) 基于 `Aliothmoon/MaaFwApp` 独立分叉并重塑为 **星布喵 (PetitMeow)**（`io.github.huanxin886.petitmeow`），采用 `AGPL-3.0-only` 许可并附带 `THIRD_PARTY_NOTICES.md` 与 `licenses/`。（`65c671b`） @huanxin886
+- (零遥测改造) 移除上游默认遥测并默认关闭 `autoCheckUpdate`，确保零静默联网。（`65c671b`） @huanxin886
+- (三后端支持) 在 Shizuku 与 Root 之外新增第三后端 **无障碍服务 + MediaProjection**（通过 MaaFramework `CustomController` JNI `libcustom_controller.so` 实现）。（`65c671b`） @huanxin886
+- (C++20 Native Agent) 新增自包含 `agent/` → `libpetit_agent.so`（16KB 页对齐），包含 `MatchHeight` 安全区 `CoordMapper`、三层 `ResourceResolver`、RAII `TouchGuard`、`BackendCapability` 自适应节拍、日落适配咬钩与红线脉冲钓鱼、零饥饿自动吃食、自动对话推进与 `FishOnnxDetector` 预留接口。（`65c671b`） @huanxin886
+- (实机校准模式) 内置冻结抓帧校准界面（立即 / 3 秒 / 5 帧连拍、双指缩放、拖拽点位与 ROI、模板 PNG 裁剪及 `.zip` 离线导入导出）。（`65c671b`） @huanxin886
+- (三层资源包与安全护机) 落地解耦 MAA PI V2 资源包（37 张无 PC 键帽模板、`PP-OCRv6 small`、`fish_n_640.onnx`）、保留 `overrides/` 的 SAF 热导入与 `-PbundleModels=false` 构建开关；在 `RunForegroundService` 中实现电池温控守卫（`≥44°C` 降频 / `≥47°C` 暂停）与双音量键急停。（`65c671b`） @huanxin886

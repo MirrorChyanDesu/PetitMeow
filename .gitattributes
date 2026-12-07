@@ -1,0 +1,8 @@
+# Lock hash-verified text assets and POSIX scripts to LF across Windows/Linux/macOS.
+resource/resource/model/ocr/keys.txt text eol=lf
+resource/resource/data/*.json text eol=lf
+THIRD_PARTY_NOTICES.md text eol=lf
+resource/THIRD_PARTY_NOTICES.md text eol=lf
+app/src/main/assets/legal/THIRD_PARTY_NOTICES.md text eol=lf
+gradlew text eol=lf
+*.sh text eol=lf

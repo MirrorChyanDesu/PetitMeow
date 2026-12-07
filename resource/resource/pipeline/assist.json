@@ -1,0 +1,81 @@
+{
+  "PetitExplorationAssist": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "PetitExplorationAssist",
+    "custom_action_param": {
+      "enable_rhythm": true,
+      "enable_dialogue": true,
+      "enable_auto_eat": true,
+      "enable_auto_reel": true,
+      "enable_pickup": true,
+      "enable_auto_jump": true,
+      "enable_tongs": true,
+      "enable_bug_catch": true,
+      "enable_cooking": true,
+      "enable_footprints": false,
+      "enable_encyclopedia": false,
+      "block_snowball": true,
+      "pickup_whitelist": "",
+      "pickup_blacklist": "",
+      "pause_on_choice": true,
+      "max_minutes": 0
+    },
+    "timeout": 28800000
+  },
+  "PetitAutoCooking": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "PetitAutoCooking",
+    "custom_action_param": {
+      "max_dishes": 20,
+      "skip_animation": true,
+      "auto_confirm": true
+    },
+    "timeout": 7200000
+  },
+  "PetitAutoPickup": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "PetitAutoPickup",
+    "custom_action_param": {
+      "block_snowball": true,
+      "whitelist": "",
+      "blacklist": "",
+      "max_minutes": 0
+    },
+    "timeout": 28800000
+  },
+  "PetitAutoBugCatch": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "PetitAutoBugCatch",
+    "custom_action_param": {
+      "max_catches": 0,
+      "auto_eat": true,
+      "max_minutes": 0
+    },
+    "timeout": 28800000
+  },
+  "PetitAutoTongs": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "PetitAutoTongs",
+    "custom_action_param": {
+      "max_catches": 0,
+      "auto_eat": true,
+      "max_minutes": 0
+    },
+    "timeout": 28800000
+  },
+  "PetitAutoRhythm": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "PetitAutoRhythm",
+    "custom_action_param": {
+      "max_songs": 0,
+      "replay_bias_ms": -15
+    },
+    "timeout": 14400000
+  }
+}

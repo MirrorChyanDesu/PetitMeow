@@ -1,0 +1,104 @@
+name: "Bug 反馈 / Bug Report"
+description: "反馈崩溃、识图异常、后端连接失败或任务卡死等问题 / Report crashes, recognition misses, backend issues, or stuck tasks"
+title: "fix: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请先确认已升级至 [最新版本](https://github.com/huanxin886/PetitMeow/releases)，并阅读 [用户手册](https://github.com/huanxin886/PetitMeow/blob/main/docs/zh/user/manual.md) 与 [后端配置指南](https://github.com/huanxin886/PetitMeow/blob/main/docs/zh/user/setup-backends.md)。
+        > **隐私提醒 / Privacy Warning**：上传截图前请务必遮黑右下角游戏 **UID**；粘贴日志前请确保不包含 **MCP Bearer 令牌**、**BYOK AI API Key** 或个人账号信息。
+
+        Thanks for reporting! Please verify you are on the [latest release](https://github.com/huanxin886/PetitMeow/releases) and read the [User Manual](https://github.com/huanxin886/PetitMeow/blob/main/docs/en/user/manual.md) first.
+
+  - type: input
+    id: version
+    attributes:
+      label: "PetitMeow 与资源包版本 / App & Resource Pack Version"
+      description: "填写 APK 版本号（及是否热导入了独立资源包 / lite 包） / APK versionName and resource pack variant"
+      placeholder: "e.g. v0.2.3-preview.20261207.553 (arm64-v8a), built-in resource v0.2.0"
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: "设备型号与系统版本 / Device Model & Android Version"
+      description: "机型、ROM/系统版本、Android 版本与物理分辨率 / Model, OS, Android version, and physical resolution"
+      placeholder: "e.g. Android 16 (arm64-v8a), 2400x1080"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: backend
+    attributes:
+      label: "运行后端与显示模式 / Backend & Display Mode"
+      options:
+        - "Shizuku — 后台虚拟屏 (Virtual Display)"
+        - "Shizuku — 前台模式 (Foreground)"
+        - "Root — 后台虚拟屏 (Virtual Display)"
+        - "Root — 前台模式 (Foreground)"
+        - "无障碍 + MediaProjection — 前台模式 (Accessibility, Foreground only)"
+    validations:
+      required: true
+
+  - type: input
+    id: display_settings
+    attributes:
+      label: "画面与游戏设置 / Display & Game Settings"
+      description: "虚拟屏分辨率（720P / 1080P）、游戏内「UI缩进」数值、是否使用过实机校准、游戏包名/区服 / Virtual display preset, in-game UI inset, custom calibration, and game package"
+      placeholder: "e.g. 720P (1280x720), UI缩进=0.0, default anchors, com.miHoYo.Planet (CN)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: module
+    attributes:
+      label: "涉及模块 / Affected Module"
+      options:
+        - "游戏启停与虚拟屏连接 / Launch, Stop & Virtual Display"
+        - "日常领奖与礼包码 / Daily Claims & Redeem Codes"
+        - "自动钓鱼（定点 / 海岸 / 河道 / 绕桥）/ Auto-Fishing"
+        - "定时赶海 / Coastal Pickup (PetitCoastalPickup)"
+        - "常驻探索辅助 / Resident Assist (Pickup, Dialogue, Eat, Bug, Tongs, Rhythm, Cook, Reel)"
+        - "3D 信标寻路与地图 / 3D Beacon Navigation & Island Map"
+        - "实机校准与资源包热导入 / Live Calibration & Resource Pack"
+        - "本地 MCP 服务 / Local MCP Server (mcp/)"
+        - "BYOK AI 助手 / BYOK AI Assistant (ai/)"
+        - "客户端界面、温控、急停或更新 / App UI, Thermal Guard, E-Stop & Updates"
+        - "源码构建与 CI / Build & CI"
+        - "其他 / Other"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: "复现步骤与异常现象 / Steps to Reproduce & Behavior"
+      description: "简述操作步骤、实际表现、预期表现以及是否稳定复现 / Describe steps, actual vs. expected behavior, and reproducibility"
+      placeholder: |
+        1. ...
+        2. ...
+        实际表现 / Actual: ...
+        预期表现 / Expected: ...
+        复现频率 / Frequency: 必现 (Always) / 偶发 (Sometimes)
+    validations:
+      required: true
+
+  - type: textarea
+    id: evidence
+    attributes:
+      label: "脱敏日志或截图（可选，强烈推荐）/ Redacted Logs or Screenshots (Optional)"
+      description: "可粘贴「导出日志」关键片段或 PetitInspectUI 生成的脱敏快照（请先涂黑右下角 UID 并剔除令牌/密钥）/ Paste key log lines or masked screenshots (black out bottom-right UID and redact tokens/keys)"
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: "提交前核对 / Pre-Submission Checklist"
+      options:
+        - label: "我已检查现有 Issue 与手册 FAQ，未找到重复问题 / I searched existing issues and FAQ"
+          required: true
+        - label: "我已确认截图已遮黑右下角 UID，且日志不含任何 MCP 令牌、API Key 或个人隐私 / I verified UID, MCP token, and API keys are redacted"
+          required: true
+        - label: "我使用的是官方开源版本，不涉及内存修改、注入或网络抓改包 / Using clean open-source build without memory/packet tampering"
+          required: true

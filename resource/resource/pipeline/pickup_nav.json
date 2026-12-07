@@ -1,0 +1,30 @@
+{
+  "PetitCoastalPickup": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "PetitCoastalPickup",
+    "custom_action_param": {
+      "filter_mode": "shell_coral",
+      "block_snowball": true,
+      "patrol_mode": "loop",
+      "patrol_minutes": 5,
+      "interval_minutes": 30,
+      "max_cycles": 1,
+      "enable_tongs": true,
+      "auto_eat": true
+    },
+    "timeout": 86400000
+  },
+  "PetitAutoNavigate": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "PetitAutoNavigate",
+    "custom_action_param": {
+      "target_name": "",
+      "timeout_s": 120,
+      "allow_sprint": true,
+      "allow_jump": true
+    },
+    "timeout": 660000
+  }
+}

@@ -1,0 +1,90 @@
+{
+  "name": "petitmeow-resource",
+  "version": "0.2.0",
+  "format_version": 1,
+  "interface_version": 2,
+  "pi_root_layout": {
+    "interface": "interface.json",
+    "bundle": "resource",
+    "overrides_dir": "overrides"
+  },
+  "tasks": {
+    "count": 25,
+    "groups": 5,
+    "presets": 5,
+    "options": 97
+  },
+  "anchors": {
+    "path": "resource/presets/default_anchors.json",
+    "points": 18,
+    "rois": 33
+  },
+  "templates": {
+    "count": 37,
+    "excluded_pc_keycaps": [
+      "fishing/tool_tab.png",
+      "exploration/food_z_key.png",
+      "exploration/interact_f.png",
+      "exploration/cook_skip_esc.png"
+    ],
+    "excluded_placeholders": [
+      "empty.png"
+    ]
+  },
+  "icon": {
+    "path": "resource/icon.png",
+    "size": 524219,
+    "sha256": "480bf808781592c2b163c92c4f7e30329267893f9235fb36829ca1ec2a4985ee"
+  },
+  "data": [
+    {
+      "path": "resource/data/redeem_codes.json",
+      "role": "redeem_codes",
+      "required": true,
+      "count": 11,
+      "updated_at": "2026-12-04",
+      "size": 235,
+      "sha256": "d5548256f305be9e16d9627c19ee8bcf07a146cc7c8691050d48a96f7909a9bf",
+      "license": "AGPL-3.0-only",
+      "source": "architect9331/MaaPetit resource/data/redeem_codes.json"
+    }
+  ],
+  "models": [
+    {
+      "path": "resource/model/ocr/det.onnx",
+      "role": "ocr_det",
+      "required": true,
+      "size": 9893172,
+      "sha256": "66c0f34caaf432553710fd9973a7134d8cf924db7109310c3d2562dcc39b209d",
+      "license": "MIT AND Apache-2.0",
+      "source": "MaaXYZ/MaaCommonAssets@dabcd4681ac990dc4361de26416d986abd80e4aa (OCR/ppocr_v6/small)"
+    },
+    {
+      "path": "resource/model/ocr/rec.onnx",
+      "role": "ocr_rec",
+      "required": true,
+      "size": 21146753,
+      "sha256": "7dcf6298d77d2a6eb44c1ebeed990826ca895a9c68d955a3eace00763d052949",
+      "license": "MIT AND Apache-2.0",
+      "source": "MaaXYZ/MaaCommonAssets@dabcd4681ac990dc4361de26416d986abd80e4aa (OCR/ppocr_v6/small)"
+    },
+    {
+      "path": "resource/model/ocr/keys.txt",
+      "role": "ocr_dict",
+      "required": true,
+      "size": 74947,
+      "sha256": "b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d",
+      "license": "MIT AND Apache-2.0",
+      "source": "MaaXYZ/MaaCommonAssets@dabcd4681ac990dc4361de26416d986abd80e4aa (OCR/ppocr_v6/small)"
+    },
+    {
+      "path": "resource/model/detect/fishing/fish_n_640.onnx",
+      "role": "fish_shadow_detector",
+      "required": false,
+      "size": 9795159,
+      "sha256": "a53adcfab41acd0ad841f0a260f8e317dd6563d57038ecbc6c4bd526b72abb2c",
+      "license": "GPL-3.0-only / AGPL-3.0-only",
+      "source": "mywen35-beep/XXB assets/local/fish/fish_n_640.onnx (2026-12-05 main via architect9331/MaaPetit)"
+    }
+  ]
+}

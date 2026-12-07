@@ -1,0 +1,208 @@
+name: CI (Push & Build)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      build_apk:
+        description: 是否同时构建 arm64-v8a Release APK 与资源包
+        type: boolean
+        default: true
+      publish_preview:
+        description: 构建通过后是否自动发布 GitHub 预发行版 (Pre-release)
+        type: boolean
+        default: true
+      force_publish:
+        description: 即使当前提交已发布过也强制重新发布预发行版
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  prepare-preview:
+    name: 检查版本并准备预发行版元数据
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      should_publish: ${{ steps.check.outputs.should_publish }}
+      head_sha: ${{ steps.check.outputs.head_sha }}
+      head_short: ${{ steps.check.outputs.head_short }}
+      last_tag: ${{ steps.check.outputs.last_tag }}
+      preview_version: ${{ steps.check.outputs.preview_version }}
+      preview_tag: ${{ steps.check.outputs.preview_tag }}
+      reason: ${{ steps.check.outputs.reason }}
+    steps:
+      - name: 完整检出仓库（保留提交计数与 tag）
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: 配置 Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 比对历史 Release 并计算 SemVer 预览版本号
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          WANTS_PUBLISH: ${{ github.event_name == 'push' || (inputs.build_apk == true && inputs.publish_preview == true) }}
+          FORCE_PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.force_publish == true }}
+        run: |
+          set -euo pipefail
+          rel_json="${RUNNER_TEMP}/releases.json"
+          if ! gh api "repos/${REPO}/releases?per_page=50" > "${rel_json}"; then
+            echo '[]' > "${rel_json}"
+          fi
+          extra_args=()
+          if [[ "${FORCE_PUBLISH}" == "true" ]]; then
+            extra_args+=(--force)
+          fi
+          if [[ "${WANTS_PUBLISH}" != "true" ]]; then
+            extra_args+=(--dry-run)
+          fi
+          tmp_out="${RUNNER_TEMP}/preview_out.txt"
+          : > "${tmp_out}"
+          python3 scripts/ci_preview_version.py \
+            --repo . \
+            --releases-json "${rel_json}" \
+            --changelog-out "${RUNNER_TEMP}/changelog.md" \
+            --github-output "${tmp_out}" \
+            "${extra_args[@]}"
+          cat "${tmp_out}" >> "${GITHUB_OUTPUT}"
+          should_build=$(grep '^should_build=' "${tmp_out}" | tail -n 1 | cut -d= -f2 || echo "false")
+          if [[ "${WANTS_PUBLISH}" == "true" && "${should_build}" == "true" ]]; then
+            echo "should_publish=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "should_publish=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: 上传变更日志
+        if: steps.check.outputs.should_publish == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-preview-changelog-${{ github.run_id }}
+          path: ${{ runner.temp }}/changelog.md
+          retention-days: 1
+
+  build-and-check:
+    name: 提交检查与 App 自动构建
+    needs: prepare-preview
+    uses: ./.github/workflows/_build-and-check.yml
+    permissions:
+      contents: read
+    with:
+      run_unit_tests: true
+      build_apk: ${{ github.event_name == 'push' || inputs.build_apk }}
+      build_resource_packs: ${{ github.event_name == 'push' || inputs.build_apk }}
+      upload_artifacts: true
+      artifact_name: petitmeow-main-${{ github.sha }}
+      artifact_retention_days: 14
+      version_name: ${{ needs.prepare-preview.outputs.should_publish == 'true' && needs.prepare-preview.outputs.preview_version || '' }}
+      allow_ephemeral_signing: true
+    secrets: inherit
+
+  publish-preview:
+    name: 自动发布 GitHub Pre-release
+    needs: [prepare-preview, build-and-check]
+    if: needs.prepare-preview.outputs.should_publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: 下载构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: petitmeow-main-${{ github.sha }}
+          path: release-assets
+
+      - name: 下载变更日志
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-preview-changelog-${{ github.run_id }}
+          path: ${{ runner.temp }}
+
+      - name: 生成 Release Notes 并幂等发布预发行版
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare-preview.outputs.preview_tag }}
+          VERSION_CODE: ${{ needs.build-and-check.outputs.version_code }}
+          HEAD_SHA: ${{ needs.prepare-preview.outputs.head_sha }}
+          HEAD_SHORT: ${{ needs.prepare-preview.outputs.head_short }}
+          LAST_TAG: ${{ needs.prepare-preview.outputs.last_tag }}
+          SIGNING_MODE: ${{ needs.build-and-check.outputs.signing_mode }}
+          APK_FILE: ${{ needs.build-and-check.outputs.apk_filename }}
+          MANIFEST_VER: ${{ needs.build-and-check.outputs.manifest_version }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(release-assets/*)
+          if (( ${#files[@]} == 0 )); then
+            echo "::error::未找到可发布的构建产物（release-assets/ 为空）"
+            exit 1
+          fi
+
+          notes="${RUNNER_TEMP}/release-notes.md"
+          {
+            echo "## PetitMeow ${TAG}（自动构建预览版）"
+            echo ""
+            echo "- **构建提交**：\`${HEAD_SHORT}\`（\`versionCode=${VERSION_CODE}\`）"
+            if [[ "${SIGNING_MODE}" == "release" ]]; then
+              echo "- **签名状态**：正式 Release 签名（可直接覆盖升级）"
+            else
+              echo "- **签名状态**：⚠️ 临时 CI 测试签名（尚未配置仓库 \`ANDROID_KEYSTORE_*\` Secrets；跨签名覆盖安装前需先卸载旧包）"
+            fi
+            echo "- **应用内更新通道**：在 App「设置 → 更新检查」中将更新源设为 **GitHub** 并切换至 **测试/预览通道** 即可自动检测本版本。"
+            echo ""
+            echo "### 变更内容"
+            echo ""
+            cat "${RUNNER_TEMP}/changelog.md"
+            if [[ -n "${LAST_TAG}" ]]; then
+              echo ""
+              echo "**完整提交对比**：https://github.com/${REPO}/compare/${LAST_TAG}...${TAG}"
+            fi
+            echo ""
+            echo "<!-- downloads:start -->"
+            echo "### 产物清单"
+            echo ""
+            echo "| 文件 | 说明 |"
+            echo "| :--- | :--- |"
+            echo "| \`${APK_FILE}\` | Android \`arm64-v8a\` 独立安装包（内置全部资源、模型与 \`libpetit_agent.so\`） |"
+            echo "| \`petitmeow-resource-v${MANIFEST_VER}.zip\` | 独立 PI V2 完整资源包（含 OCR 与鱼影 ONNX 模型） |"
+            echo "| \`petitmeow-resource-v${MANIFEST_VER}-lite.zip\` | 独立 PI V2 精简资源包（不含 ONNX 模型） |"
+            echo "| \`SHA256SUMS.txt\` | 全部产物的 SHA-256 校验值 |"
+            echo ""
+            echo "<!-- downloads:end -->"
+            echo "<!-- petitmeow-commit: ${HEAD_SHA} -->"
+          } > "${notes}"
+
+          if gh release view "${TAG}" --repo "${REPO}" >/dev/null 2>&1; then
+            echo "[INFO] 预发行版 ${TAG} 已存在，执行幂等覆盖上传与说明更新。"
+            gh release upload "${TAG}" "${files[@]}" --repo "${REPO}" --clobber
+            gh release edit "${TAG}" \
+              --repo "${REPO}" \
+              --prerelease \
+              --title "PetitMeow ${TAG} (Preview)" \
+              --notes-file "${notes}"
+          else
+            gh release create "${TAG}" \
+              --repo "${REPO}" \
+              --target "${HEAD_SHA}" \
+              --prerelease \
+              --title "PetitMeow ${TAG} (Preview)" \
+              --notes-file "${notes}" \
+              "${files[@]}"
+          fi

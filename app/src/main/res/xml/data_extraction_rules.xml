@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+   API 31+ 的云备份与设备迁移规则
+   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
+-->
+<data-extraction-rules>
+    <!-- 录制的解锁手势等价于锁屏凭证，且按本机屏幕录制，不进备份也不随换机迁移 -->
+    <cloud-backup>
+        <exclude domain="file" path="unlock/" />
+        <!-- MCP Bearer 令牌与 BYOK AI 加密 API Key 严禁随云备份或换机迁移 -->
+        <exclude domain="sharedpref" path="petit_mcp_settings.xml" />
+        <exclude domain="sharedpref" path="petit_ai_settings.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="unlock/" />
+        <exclude domain="sharedpref" path="petit_mcp_settings.xml" />
+        <exclude domain="sharedpref" path="petit_ai_settings.xml" />
+    </device-transfer>
+</data-extraction-rules>

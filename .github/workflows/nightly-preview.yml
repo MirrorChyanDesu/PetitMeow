@@ -1,0 +1,226 @@
+name: Daily Preview Release
+
+on:
+  schedule:
+    # 每日 UTC 19:00 = 北京时间（UTC+8）次日 03:00 检查 main 是否有新提交
+    - cron: '0 19 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 即使距上次发布无新提交也强制构建并发布预览版
+        type: boolean
+        default: false
+      dry_run:
+        description: 仅检查更新并输出目标版本号，不实际构建与发布
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-preview
+  cancel-in-progress: false
+
+jobs:
+  check-updates:
+    name: 检查距上次发布是否有新提交
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      should_build: ${{ steps.check.outputs.should_build }}
+      has_changes: ${{ steps.check.outputs.has_changes }}
+      head_sha: ${{ steps.check.outputs.head_sha }}
+      head_short: ${{ steps.check.outputs.head_short }}
+      commit_count: ${{ steps.check.outputs.commit_count }}
+      last_tag: ${{ steps.check.outputs.last_tag }}
+      last_sha: ${{ steps.check.outputs.last_sha }}
+      preview_version: ${{ steps.check.outputs.preview_version }}
+      preview_tag: ${{ steps.check.outputs.preview_tag }}
+      manifest_version: ${{ steps.check.outputs.manifest_version }}
+      new_commit_count: ${{ steps.check.outputs.new_commit_count }}
+      reason: ${{ steps.check.outputs.reason }}
+    steps:
+      - name: 完整检出 main 分支
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: 配置 Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 拉取历史 Release 列表并比对提交 SHA
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          INPUT_FORCE: ${{ inputs.force == true }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run == true }}
+        run: |
+          set -euo pipefail
+          rel_json="${RUNNER_TEMP}/releases.json"
+          if ! gh api "repos/${REPO}/releases?per_page=50" > "${rel_json}"; then
+            echo '[]' > "${rel_json}"
+          fi
+          extra_args=()
+          if [[ "${INPUT_FORCE}" == "true" ]]; then
+            extra_args+=(--force)
+          fi
+          if [[ "${INPUT_DRY_RUN}" == "true" ]]; then
+            extra_args+=(--dry-run)
+          fi
+          python3 scripts/ci_preview_version.py \
+            --repo . \
+            --releases-json "${rel_json}" \
+            --changelog-out "${RUNNER_TEMP}/changelog.md" \
+            "${extra_args[@]}"
+
+      - name: 写入执行摘要
+        env:
+          SHOULD_BUILD: ${{ steps.check.outputs.should_build }}
+          HEAD_SHORT: ${{ steps.check.outputs.head_short }}
+          LAST_TAG: ${{ steps.check.outputs.last_tag }}
+          PREVIEW_TAG: ${{ steps.check.outputs.preview_tag }}
+          REASON: ${{ steps.check.outputs.reason }}
+        run: |
+          {
+            echo "## 每日预览版更新检查"
+            echo ""
+            echo "| 项目 | 值 |"
+            echo "| :--- | :--- |"
+            echo "| 当前提交 | \`${HEAD_SHORT}\` |"
+            echo "| 上次发布 | \`${LAST_TAG:-（无历史发布）}\` |"
+            echo "| 候选预览版 Tag | \`${PREVIEW_TAG}\` |"
+            echo "| 是否触发构建 | \`${SHOULD_BUILD}\` |"
+            echo "| 判定原因 | ${REASON} |"
+            if [[ "${SHOULD_BUILD}" != "true" ]]; then
+              echo ""
+              echo "> 无新提交（或处于 dry-run 模式），已跳过 Android SDK / NDK / Gradle 构建以节省 CI 配额。"
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: 上传变更日志
+        if: steps.check.outputs.should_build == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: preview-changelog-${{ github.run_id }}
+          path: ${{ runner.temp }}/changelog.md
+          retention-days: 1
+
+  build:
+    name: 构建每日预览版 APK 与资源包
+    needs: check-updates
+    if: needs.check-updates.outputs.should_build == 'true'
+    uses: ./.github/workflows/_build-and-check.yml
+    permissions:
+      contents: read
+    with:
+      run_unit_tests: true
+      build_apk: true
+      build_resource_packs: true
+      upload_artifacts: true
+      artifact_name: petitmeow-preview-${{ needs.check-updates.outputs.preview_version }}
+      artifact_retention_days: 7
+      version_name: ${{ needs.check-updates.outputs.preview_version }}
+      allow_ephemeral_signing: true
+    secrets: inherit
+
+  publish-preview:
+    name: 发布 GitHub Pre-release
+    needs: [check-updates, build]
+    if: needs.check-updates.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: 下载构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: petitmeow-preview-${{ needs.check-updates.outputs.preview_version }}
+          path: release-assets
+
+      - name: 下载变更日志
+        uses: actions/download-artifact@v4
+        with:
+          name: preview-changelog-${{ github.run_id }}
+          path: ${{ runner.temp }}
+
+      - name: 生成 Release Notes 并发布预览版
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.check-updates.outputs.preview_tag }}
+          VERSION: ${{ needs.check-updates.outputs.preview_version }}
+          VERSION_CODE: ${{ needs.build.outputs.version_code }}
+          HEAD_SHA: ${{ needs.check-updates.outputs.head_sha }}
+          HEAD_SHORT: ${{ needs.check-updates.outputs.head_short }}
+          LAST_TAG: ${{ needs.check-updates.outputs.last_tag }}
+          SIGNING_MODE: ${{ needs.build.outputs.signing_mode }}
+          APK_FILE: ${{ needs.build.outputs.apk_filename }}
+          MANIFEST_VER: ${{ needs.build.outputs.manifest_version }}
+        run: |
+          set -euo pipefail
+          notes="${RUNNER_TEMP}/release-notes.md"
+          {
+            echo "## PetitMeow ${TAG}（每日自动预览版）"
+            echo ""
+            echo "- **构建提交**：\`${HEAD_SHORT}\`（\`versionCode=${VERSION_CODE}\`）"
+            if [[ "${SIGNING_MODE}" == "release" ]]; then
+              echo "- **签名状态**：正式 Release 签名（可直接覆盖升级）"
+            else
+              echo "- **签名状态**：⚠️ 临时 CI 测试签名（尚未配置仓库 \`ANDROID_KEYSTORE_*\` Secrets；跨签名覆盖安装前需先卸载旧包）"
+            fi
+            echo "- **应用内更新通道**：在 App「设置 → 更新检查」中将更新源设为 **GitHub** 并切换至 **测试/预览通道** 即可自动检测本版本。"
+            echo ""
+            echo "### 变更内容"
+            echo ""
+            cat "${RUNNER_TEMP}/changelog.md"
+            if [[ -n "${LAST_TAG}" ]]; then
+              echo ""
+              echo "**完整提交对比**：https://github.com/${REPO}/compare/${LAST_TAG}...${TAG}"
+            fi
+            echo ""
+            echo "<!-- downloads:start -->"
+            echo "### 产物清单"
+            echo ""
+            echo "| 文件 | 说明 |"
+            echo "| :--- | :--- |"
+            echo "| \`${APK_FILE}\` | Android \`arm64-v8a\` 独立安装包（内置全部资源、模型与 \`libpetit_agent.so\`） |"
+            echo "| \`petitmeow-resource-v${MANIFEST_VER}.zip\` | 独立 PI V2 完整资源包（含 OCR 与鱼影 ONNX 模型） |"
+            echo "| \`petitmeow-resource-v${MANIFEST_VER}-lite.zip\` | 独立 PI V2 精简资源包（不含 ONNX 模型） |"
+            echo "| \`SHA256SUMS.txt\` | 全部产物的 SHA-256 校验值 |"
+            echo ""
+            echo "<!-- downloads:end -->"
+            echo "<!-- petitmeow-commit: ${HEAD_SHA} -->"
+          } > "${notes}"
+
+          shopt -s nullglob
+          files=(release-assets/*)
+          if (( ${#files[@]} == 0 )); then
+            echo "::error::未找到可发布的构建产物（release-assets/ 为空）"
+            exit 1
+          fi
+
+          if gh release view "${TAG}" --repo "${REPO}" >/dev/null 2>&1; then
+            echo "[INFO] 预发行版 ${TAG} 已存在，执行幂等覆盖上传与说明更新。"
+            gh release upload "${TAG}" "${files[@]}" --repo "${REPO}" --clobber
+            gh release edit "${TAG}" \
+              --repo "${REPO}" \
+              --prerelease \
+              --title "PetitMeow ${TAG} (Preview)" \
+              --notes-file "${notes}"
+          else
+            gh release create "${TAG}" \
+              --repo "${REPO}" \
+              --target "${HEAD_SHA}" \
+              --prerelease \
+              --title "PetitMeow ${TAG} (Preview)" \
+              --notes-file "${notes}" \
+              "${files[@]}"
+          fi

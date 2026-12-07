@@ -1,0 +1,41 @@
+{
+  "PetitStartApp": {
+    "recognition": "DirectHit",
+    "action": "StartApp",
+    "package": "com.miHoYo.Planet",
+    "post_delay": 2500,
+    "next": [
+      "PetitStartGame"
+    ]
+  },
+  "PetitStartGame": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "PetitStartGame",
+    "custom_action_param": {
+      "package": "com.miHoYo.Planet",
+      "timeout_s": 300,
+      "auto_relaunch": true
+    },
+    "timeout": 960000
+  },
+  "PetitStopApp": {
+    "recognition": "DirectHit",
+    "action": "StopApp",
+    "package": "com.miHoYo.Planet",
+    "post_delay": 1000
+  },
+  "PetitInspectUI": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "PetitInspectUI",
+    "custom_action_param": {
+      "tag": "manual"
+    },
+    "timeout": 60000
+  },
+  "PetitNoOp": {
+    "recognition": "DirectHit",
+    "action": "DoNothing"
+  }
+}

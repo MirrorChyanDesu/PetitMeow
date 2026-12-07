@@ -1,0 +1,11 @@
+{
+  "PetitAutoEat": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "PetitAutoEat",
+    "custom_action_param": {
+      "max_eat_attempts": 2
+    },
+    "timeout": 120000
+  }
+}

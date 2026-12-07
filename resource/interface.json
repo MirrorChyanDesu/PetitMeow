@@ -1,0 +1,3463 @@
+{
+  "interface_version": 2,
+  "name": "PetitMeow",
+  "label": "星布喵 (PetitMeow)",
+  "version": "0.2.0",
+  "welcome": [
+    "## 欢迎使用\n欢迎使用星布喵 (PetitMeow) v0.2.0！本资源包面向《星布谷地》（Petit Planet）Android 端自动化，基于 MaaFramework Project Interface V2 构建，现已完整支持 25 项任务与 5 套一键预设。",
+    "## 独立开源与隐私声明\nPetitMeow 是独立开源项目，与 Aliothmoon（MaaFwApp）及 architect9331（MaaPetit）无隶属关系。本项目默认关闭遥测；仅在你于设置页主动开启并同意后，才会匿名上报崩溃堆栈与脱敏失败摘要（绝不上传截图与账号隐私）。本工具仅通过公开图像识别与模拟触控运行，不读取或修改游戏内存。",
+    "## 首次使用提示\n内置 37 张触屏视觉模板，已适配手机端 30 FPS 锁帧环境。不同机型与屏幕比例下，如 18 个点位或 33 个识别框存在偏移，请通过悬浮球或设置页进入「实机校准模式」拖拽调整并保存到 overrides 目录。"
+  ],
+  "description": "《星布谷地》（Petit Planet）Android 端纯离线自动化资源包，覆盖进服启动、日常领奖、定点与巡逻钓鱼、定时赶海、节拍演奏、信标寻路及综合常驻探索辅助共 25 项任务。",
+  "contact": "问题反馈与交流请前往 GitHub 仓库 huanxin886 下的 PetitMeow Issues 页面。",
+  "license": "LICENSE",
+  "github": "https://github.com/huanxin886/PetitMeow",
+  "telemetry": {
+    "sentry": {
+      "dsn": "https://f918cc826e6f0f7b75e2506cf5c30427@o4512555836047360.ingest.us.sentry.io/4512555853873152",
+      "tracing": false,
+      "traces_sample_rate": "0.0",
+      "failure_attachments_sample_rate": "0.0",
+      "environment": "production"
+    }
+  },
+  "icon": "resource/icon.png",
+  "controller": [
+    {
+      "name": "petit_android",
+      "label": "Android（自动映射当前后端）",
+      "description": "由客户端自动映射到 Shizuku、Root 或无障碍前台控制器，基准短边 720px。",
+      "type": "Adb",
+      "display_short_side": 720
+    }
+  ],
+  "resource": [
+    {
+      "name": "default",
+      "label": "默认资源（简体中文 · 720P 基准）",
+      "description": "包含 37 张触屏视觉模板、18 点位与 33 识别框默认安全区锚点、内置公测兑换码清单、PP-OCRv6 small 模型与可选鱼影检测 ONNX 模型。",
+      "path": [
+        "./resource"
+      ],
+      "controller": [
+        "petit_android"
+      ]
+    }
+  ],
+  "agent": [
+    {
+      "child_exec": "libpetit_agent.so",
+      "child_args": []
+    }
+  ],
+  "group": [
+    {
+      "name": "game_control",
+      "label": "游戏启停",
+      "description": "拉起《星布谷地》并等待进入主世界 HUD，或在挂机结束后自动关闭游戏。",
+      "default_expand": true
+    },
+    {
+      "name": "routine",
+      "label": "日常领取",
+      "description": "飞件箱、活动中心签到、络米足迹、万象收藏图鉴、星空街市日常、礼包码兑换与友邻 NPC 对话。",
+      "default_expand": true
+    },
+    {
+      "name": "periodic",
+      "label": "钓鱼与赶海",
+      "description": "定点钓鱼、海岸与河道巡逻钓鱼、星空街市绕桥钓鱼以及定时双道沙滩赶海。",
+      "default_expand": true
+    },
+    {
+      "name": "assist",
+      "label": "常驻探索辅助",
+      "description": "综合常驻伴随助手，以及烹饪、拾取、捕虫、钳子赶海、节拍演奏、自动收线、吃食、对话与信标寻路单项任务。",
+      "default_expand": true
+    },
+    {
+      "name": "developer",
+      "label": "开发与调试",
+      "description": "纯离线抓取当前帧诊断快照与 OCR 报告，用于排查偏移与机型适配。",
+      "default_expand": false
+    }
+  ],
+  "task": [
+    {
+      "name": "PetitStartApp",
+      "entry": "PetitStartApp",
+      "label": "启动并进入星布谷地",
+      "description": "先通过标准 StartApp 拉起游戏（适配后台虚拟屏检测），再自动运行 PetitStartGame 点击「开始游戏」与「进入游戏」、处理热更新与重启重拉起、遇登录验证弹窗安全等待、关闭进服弹窗，连续 2 帧确认进入主世界 HUD 后才算完成。",
+      "group": [
+        "game_control"
+      ],
+      "controller": [
+        "petit_android"
+      ],
+      "default_check": false,
+      "option": [
+        "StartApp_Package",
+        "StartApp_TimeoutS",
+        "StartApp_AutoRelaunch"
+      ]
+    },
+    {
+      "name": "PetitStopApp",
+      "entry": "PetitStopApp",
+      "label": "关闭星布谷地",
+      "description": "在日常或挂机任务结束后强制停止《星布谷地》进程以节省电量。",
+      "group": [
+        "game_control"
+      ],
+      "controller": [
+        "petit_android"
+      ],
+      "default_check": false,
+      "option": [
+        "StopApp_Package"
+      ]
+    },
+    {
+      "name": "PetitClaimMail",
+      "entry": "PetitClaimMail",
+      "label": "领取飞件箱",
+      "description": "自动打开手机飞件箱，依次切换「日常飞件」与「系统飞件」点击领取全部并关闭奖励弹窗，可选领完后删除已读。",
+      "group": [
+        "routine"
+      ],
+      "controller": [
+        "petit_android"
+      ],
+      "default_check": false,
+      "option": [
+        "Mail_DeleteRead"
+      ]
+    },
+    {
+      "name": "PetitClaimEvents",
+      "entry": "PetitClaimEvents",
+      "label": "活动中心签到与领奖",
+      "description": "自动遍历活动中心页签红点与七日七盏茶卡片执行安全领奖；严格排除购买、充值、前往、去完成、解锁、兑换、抽取与祈愿按钮。",
+      "group": [
+        "routine"
+      ],
+      "controller": [
+        "petit_android"
+      ],
+      "default_check": false,
+      "option": [
+        "Events_MaxRounds"
+      ]
+    },
+    {
+      "name": "PetitClaimFootprints",
+      "entry": "PetitClaimFootprints",
+      "label": "领取络米足迹",
+      "description": "自动进入络米足迹手册常驻页，识别橙色跳转箭头与侧栏礼物角标循环领取奖励，并核验按钮消失防止死循环。",
+      "group": [
+        "routine"
+      ],
+      "controller": [
+        "petit_android"
+      ],
+      "default_check": false,
+      "option": [
+        "Footprints_MaxRounds"
+      ]
+    },
+    {
+      "name": "PetitClaimEncyclopedia",
+      "entry": "PetitClaimEncyclopedia",
+      "label": "领取万象收藏图鉴",
+      "description": "自动进入万象收藏图鉴，扫描礼物角标与页签签名逐项领取新增收集奖励。",
+      "group": [
+        "routine"
+      ],
+      "controller": [
+        "petit_android"
+      ],
+      "default_check": false,
+      "option": [
+        "Encyclopedia_MaxRounds"
+      ]
+    },
+    {
+      "name": "PetitClaimBazaarDaily",
+      "entry": "PetitClaimBazaarDaily",
+      "label": "领取星空街市日常",
+      "description": "自动扫描并领取星空街市日常面板中的可领奖励并清理弹窗。",
+      "group": [
+        "routine"
+      ],
+      "controller": [
+        "petit_android"
+      ],
+      "default_check": false,
+      "option": [
+        "BazaarDaily_MaxRounds"
+      ]
+    },
+    {
+      "name": "PetitRedeemCodes",
+      "entry": "PetitRedeemCodes",
+      "label": "批量兑换礼包码",
+      "description": "自动进入设置账户兑换入口，依次输入内置 11 个公测兑换码（2026-12-04 更新）与自定义补充码，并在日志汇总成功、已兑换与失效结果。",
+      "group": [
+        "routine"
+      ],
+      "controller": [
+        "petit_android"
+      ],
+      "default_check": false,
+      "option": [
+        "Redeem_UseBuiltin",
+        "Redeem_CustomCodes"
+      ]
+    },
+    {
+      "name": "PetitNpcChat",
+      "entry": "PetitNpcChat",
+      "label": "友邻 NPC 对话",
+      "description": "自动与当前或指定友邻完成多轮对话并可选优先金色选项，适合日常互动与好感提升。",
+      "group": [
+        "routine"
+      ],
+      "controller": [
+        "petit_android"
+      ],
+      "default_check": false,
+      "option": [
+        "NpcChat_TargetName",
+        "NpcChat_Rounds",
+        "NpcChat_PreferGoldChoice"
+      ]
+    },
+    {
+      "name": "PetitFixedFishing",
+      "entry": "PetitFixedFishing",
+      "label": "定点自动钓鱼",
+      "description": "面向水面手持鱼竿即可运行：支持鱼影自动瞄准、品质筛选、ONNX 与多光照纯视觉融合、零饥饿补食、多尺度金光咬钩检测、温和红线脉冲控线与渔获 OCR 统计。无障碍后端将自动切换保守脉冲参数。",
+      "group": [
+        "periodic"
+      ],
+      "controller": [
+        "petit_android"
+      ],
+      "default_check": true,
+      "option": [
+        "Fishing_MaxCasts",
+        "Fishing_CastHoldMs",
+        "Fishing_BiteTimeoutS",
+        "Fishing_ReelTimeoutS",
+        "Fishing_AutoAim",
+        "Fishing_TargetQuality",
+        "Fishing_UseOnnx",
+        "Fishing_AutoEat",
+        "Fishing_OcrCatchName",
+        "Fishing_GentleRedline"
+      ]
+    },
+    {
+      "name": "PetitCoastalFishing",
+      "entry": "PetitCoastalFishing",
+      "label": "海岸巡逻海钓",
+      "description": "站在海边沙滩或浅滩启动：适配晴天、翡翠晨光、黄昏晚霞、强日落与热带浅海等多光照水域，沿海岸往返巡逻、瞄准鱼影抛竿收线，遇礁石或栈桥自动掉头续跑。推荐使用 Shizuku 或 Root，无障碍模式下将自动降级为分段单指移动。",
+      "group": [
+        "periodic"
+      ],
+      "controller": [
+        "petit_android"
+      ],
+      "default_check": false,
+      "option": [
+        "CoastalFish_MaxCatches",
+        "CoastalFish_PatrolMinutes",
+        "CoastalFish_PatrolMode",
+        "CoastalFish_TargetQuality",
+        "CoastalFish_AutoEat",
+        "CoastalFish_OcrCatchName",
+        "CoastalFish_GentleRedline",
+        "CoastalFish_UseOnnx"
+      ]
+    },
+    {
+      "name": "PetitRiverFishing",
+      "entry": "PetitRiverFishing",
+      "label": "河道巡逻钓鱼",
+      "description": "站在内陆河岸边启动：自动分割河道水域并沿岸巡逻寻鱼抛竿收线，遇障碍自动调整视角绕行。推荐使用 Shizuku 或 Root，无障碍模式下将自动降级为分段单指移动。",
+      "group": [
+        "periodic"
+      ],
+      "controller": [
+        "petit_android"
+      ],
+      "default_check": false,
+      "option": [
+        "RiverFish_MaxCatches",
+        "RiverFish_PatrolMinutes",
+        "RiverFish_PatrolMode",
+        "RiverFish_AutoEat",
+        "RiverFish_OcrCatchName",
+        "RiverFish_GentleRedline",
+        "RiverFish_UseOnnx"
+      ]
+    },
+    {
+      "name": "PetitBazaarBridgeFishing",
+      "entry": "PetitBazaarBridgeFishing",
+      "label": "星空街市绕桥钓鱼",
+      "description": "站在星空街市拱桥入口或任一桥角附近启动：自动切钓竿并按 H 形路线在四个桥角间巡航钓鱼，可选避让已有玩家的桥角。推荐使用 Shizuku 或 Root，无障碍模式下将自动降级为分段单指移动。",
+      "group": [
+        "periodic"
+      ],
+      "controller": [
+        "petit_android"
+      ],
+      "default_check": false,
+      "option": [
+        "BazaarFish_MaxCatches",
+        "BazaarFish_PatrolMinutes",
+        "BazaarFish_AvoidCompetition",
+        "BazaarFish_AutoEat",
+        "BazaarFish_OcrCatchName",
+        "BazaarFish_GentleRedline",
+        "BazaarFish_UseOnnx"
+      ]
+    },
+    {
+      "name": "PetitCoastalPickup",
+      "entry": "PetitCoastalPickup",
+      "label": "定时自动赶海",
+      "description": "沿海岸沙滩双道交替巡逻防涉水，自动拾取贝壳与珊瑚枝（可屏蔽雪球）并联动钳子赶海，支持按设定间隔多轮循环。推荐使用 Shizuku 或 Root，无障碍模式下将自动降级为分段单指移动。",
+      "group": [
+        "periodic"
+      ],
+      "controller": [
+        "petit_android"
+      ],
+      "default_check": false,
+      "option": [
+        "CoastalPickup_FilterMode",
+        "CoastalPickup_BlockSnowball",
+        "CoastalPickup_PatrolMode",
+        "CoastalPickup_PatrolMinutes",
+        "CoastalPickup_IntervalMinutes",
+        "CoastalPickup_MaxCycles",
+        "CoastalPickup_EnableTongs",
+        "CoastalPickup_AutoEat"
+      ]
+    },
+    {
+      "name": "PetitExplorationAssist",
+      "entry": "PetitExplorationAssist",
+      "label": "综合常驻探索辅助",
+      "description": "面向手动跑图的一站式后台伴随助手：按 11 级优先级并发调度节拍演奏、自动对话、零饥饿吃食、自动收线、自动拾取、自动跳跃、钳子赶海、自动捕虫、自动烹饪与可选足迹、图鉴领取，内置冷却与互斥保护。",
+      "group": [
+        "assist"
+      ],
+      "controller": [
+        "petit_android"
+      ],
+      "default_check": false,
+      "option": [
+        "Explore_EnableRhythm",
+        "Explore_EnableDialogue",
+        "Explore_EnableAutoEat",
+        "Explore_EnableAutoReel",
+        "Explore_EnablePickup",
+        "Explore_EnableAutoJump",
+        "Explore_EnableTongs",
+        "Explore_EnableBugCatch",
+        "Explore_EnableCooking",
+        "Explore_EnableFootprints",
+        "Explore_EnableEncyclopedia",
+        "Explore_BlockSnowball",
+        "Explore_PickupWhitelist",
+        "Explore_PickupBlacklist",
+        "Explore_PauseOnChoice",
+        "Explore_MaxMinutes"
+      ]
+    },
+    {
+      "name": "PetitAutoCooking",
+      "entry": "PetitAutoCooking",
+      "label": "自动烹饪",
+      "description": "识别烹饪跳过图标、展示叶饰与奖励弹窗，自动跳过动画并确认出锅。",
+      "group": [
+        "assist"
+      ],
+      "controller": [
+        "petit_android"
+      ],
+      "default_check": false,
+      "option": [
+        "Cooking_MaxDishes",
+        "Cooking_SkipAnimation",
+        "Cooking_AutoConfirm"
+      ]
+    },
+    {
+      "name": "PetitAutoPickup",
+      "entry": "PetitAutoPickup",
+      "label": "自动拾取/采集",
+      "description": "先极速匹配裸「拾取」模板，再扫描手机端右侧炭棕交互胶囊并局部 OCR 放行拾取/采摘/采集/收获/摘取/摇树/挖掘/摇晃/捡起/摸取等安全词，支持屏蔽雪球、签名缓存防误点 NPC/坐下 与关键词黑白名单。",
+      "group": [
+        "assist"
+      ],
+      "controller": [
+        "petit_android"
+      ],
+      "default_check": false,
+      "option": [
+        "Pickup_BlockSnowball",
+        "Pickup_Whitelist",
+        "Pickup_Blacklist",
+        "Pickup_MaxMinutes"
+      ]
+    },
+    {
+      "name": "PetitAutoBugCatch",
+      "entry": "PetitAutoBugCatch",
+      "label": "自动捕虫",
+      "description": "采用半分辨率黄色候选预筛与 5 尺度透明掩膜模板匹配识别捕虫提示图标，命中后自动挥网捕捉并支持零饥饿补食。",
+      "group": [
+        "assist"
+      ],
+      "controller": [
+        "petit_android"
+      ],
+      "default_check": false,
+      "option": [
+        "BugCatch_MaxCatches",
+        "BugCatch_AutoEat",
+        "BugCatch_MaxMinutes"
+      ]
+    },
+    {
+      "name": "PetitAutoTongs",
+      "entry": "PetitAutoTongs",
+      "label": "自动钳子赶海",
+      "description": "采用半分辨率黄色候选预筛与 5 尺度透明掩膜模板匹配识别钳子赶海提示图标，命中后自动抓取并支持零饥饿补食。",
+      "group": [
+        "assist"
+      ],
+      "controller": [
+        "petit_android"
+      ],
+      "default_check": false,
+      "option": [
+        "Tongs_MaxCatches",
+        "Tongs_AutoEat",
+        "Tongs_MaxMinutes"
+      ]
+    },
+    {
+      "name": "PetitAutoRhythm",
+      "entry": "PetitAutoRhythm",
+      "label": "自动节拍演奏",
+      "description": "识别听音与演奏横幅及 9 种主持人动作姿态，记录切姿与同键连击脉冲并在演奏阶段自动回放左、中、右三键；已针对手机 30 FPS 帧率优化低帧率确认策略。",
+      "group": [
+        "assist"
+      ],
+      "controller": [
+        "petit_android"
+      ],
+      "default_check": false,
+      "option": [
+        "Rhythm_MaxSongs",
+        "Rhythm_ReplayBiasMs"
+      ]
+    },
+    {
+      "name": "PetitAutoReel",
+      "entry": "PetitAutoReel",
+      "label": "手动抛竿自动收线",
+      "description": "由玩家自行选点抛竿，自动监测金光咬钩信号并执行温和红线脉冲控线、关闭新图鉴气泡与统计渔获名称。",
+      "group": [
+        "assist"
+      ],
+      "controller": [
+        "petit_android"
+      ],
+      "default_check": false,
+      "option": [
+        "AutoReel_MaxCatches",
+        "AutoReel_AutoEat",
+        "AutoReel_OcrCatchName",
+        "AutoReel_GentleRedline"
+      ]
+    },
+    {
+      "name": "PetitAutoEat",
+      "entry": "PetitAutoEat",
+      "label": "零饥饿自动吃食",
+      "description": "双轨检测右下角橙色空心 0 饥饿数字与低体力提示吐司；确认食物槽非空后点击进食，若触发过饱确认弹窗自动取消并冷却熔断。",
+      "group": [
+        "assist"
+      ],
+      "controller": [
+        "petit_android"
+      ],
+      "default_check": false,
+      "option": [
+        "Food_MaxEatAttempts"
+      ]
+    },
+    {
+      "name": "PetitAutoDialogue",
+      "entry": "PetitAutoDialogue",
+      "label": "自动对话推进",
+      "description": "识别奶油底色对话气泡与引号标记自动推进剧情；遇到三点等待波浪自动暂停，可选遇分支选项胶囊暂停以及打字机阶段点按加速。",
+      "group": [
+        "assist"
+      ],
+      "controller": [
+        "petit_android"
+      ],
+      "default_check": false,
+      "option": [
+        "Dialogue_PauseOnChoice",
+        "Dialogue_TapWhileTyping"
+      ]
+    },
+    {
+      "name": "PetitAutoNavigate",
+      "entry": "PetitAutoNavigate",
+      "label": "自动信标寻路",
+      "description": "识别屏幕追踪信标靶心，自动控制虚拟摇杆与视角水平、俯仰闭环奔跑（含俯仰极性自适应、自动冲刺、卡死跳跃与侧翼绕行脱困）。推荐使用 Shizuku 或 Root，无障碍模式下将自动降级为分段单指移动。",
+      "group": [
+        "assist"
+      ],
+      "controller": [
+        "petit_android"
+      ],
+      "default_check": false,
+      "option": [
+        "Nav_TargetName",
+        "Nav_TimeoutS",
+        "Nav_AllowSprint",
+        "Nav_AllowJump"
+      ]
+    },
+    {
+      "name": "PetitInspectUI",
+      "entry": "PetitInspectUI",
+      "label": "界面诊断快照",
+      "description": "抓取当前游戏画面诊断图并输出本地 OCR 识别报告至私有目录 debug 下的 inspect 子目录，纯离线保存用于排查偏移与适配新机型。",
+      "group": [
+        "developer"
+      ],
+      "controller": [
+        "petit_android"
+      ],
+      "default_check": false,
+      "option": [
+        "Inspect_Tag"
+      ]
+    }
+  ],
+  "option": {
+    "StartApp_Package": {
+      "type": "input",
+      "label": "目标应用包名",
+      "description": "默认已填入国服实测包名 com.miHoYo.Planet（支持包名或包名与主 Activity 全名），同时用于更新重启后的自动重拉起，不同渠道可按需修改。",
+      "inputs": [
+        {
+          "name": "package",
+          "label": "包名",
+          "description": "可通过 adb shell pm list packages 或系统应用信息页查询。",
+          "pipeline_type": "string",
+          "default": "com.miHoYo.Planet",
+          "verify": "^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+(/[a-zA-Z0-9_.$]+)?$",
+          "pattern_msg": "请填写合法的 Android 包名（例如 com.miHoYo.Planet），或取消勾选本任务"
+        }
+      ],
+      "pipeline_override": {
+        "PetitStartApp": {
+          "package": "{package}"
+        },
+        "PetitStartGame": {
+          "custom_action_param": {
+            "package": "{package}"
+          }
+        }
+      }
+    },
+    "StartApp_TimeoutS": {
+      "type": "input",
+      "label": "进服等待超时（秒）",
+      "description": "等待点击「开始游戏」「进入游戏」并确认进入主世界 HUD 的最长秒数，范围 60–900，默认 300；热更新较大时可适当调大。",
+      "inputs": [
+        {
+          "name": "timeout_s",
+          "label": "超时秒数（60–900）",
+          "pipeline_type": "int",
+          "default": "300",
+          "verify": "^([6-9][0-9]|[1-8][0-9][0-9]|900)$",
+          "pattern_msg": "请输入 60 到 900 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitStartGame": {
+          "custom_action_param": {
+            "timeout_s": "{timeout_s}"
+          }
+        }
+      }
+    },
+    "StartApp_AutoRelaunch": {
+      "type": "switch",
+      "label": "热更新重启后自动重拉起",
+      "description": "检测到更新完成需要重启弹窗并点击确认后，自动等待 3 秒并重新拉起游戏继续等待进服。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitStartGame": {
+              "custom_action_param": {
+                "auto_relaunch": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitStartGame": {
+              "custom_action_param": {
+                "auto_relaunch": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "StopApp_Package": {
+      "type": "input",
+      "label": "待关闭应用包名",
+      "description": "默认关闭 com.miHoYo.Planet，不同渠道包请改为对应包名。",
+      "inputs": [
+        {
+          "name": "package",
+          "label": "包名",
+          "pipeline_type": "string",
+          "default": "com.miHoYo.Planet",
+          "verify": "^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+(/[a-zA-Z0-9_.$]+)?$",
+          "pattern_msg": "请填写合法的 Android 包名（例如 com.miHoYo.Planet）"
+        }
+      ],
+      "pipeline_override": {
+        "PetitStopApp": {
+          "package": "{package}"
+        }
+      }
+    },
+    "Mail_DeleteRead": {
+      "type": "switch",
+      "label": "领完后删除已读飞件",
+      "description": "默认仅点击「领取全部」保留邮件记录；开启后会在领取完毕后顺带点击「删除已读」并确认。",
+      "default_case": "off",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（删除已读）",
+          "pipeline_override": {
+            "PetitClaimMail": {
+              "custom_action_param": {
+                "delete_read_mail": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭（保留记录，推荐）",
+          "pipeline_override": {
+            "PetitClaimMail": {
+              "custom_action_param": {
+                "delete_read_mail": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Events_MaxRounds": {
+      "type": "input",
+      "label": "最大领奖轮数",
+      "description": "单次活动页签遍历内最多执行的安全领奖轮数，范围 1–30，默认 6。",
+      "inputs": [
+        {
+          "name": "max_rounds",
+          "label": "最大轮数（1–30）",
+          "pipeline_type": "int",
+          "default": "6",
+          "verify": "^([1-9]|[12][0-9]|30)$",
+          "pattern_msg": "请输入 1 到 30 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitClaimEvents": {
+          "custom_action_param": {
+            "max_rounds": "{max_rounds}"
+          }
+        }
+      }
+    },
+    "Footprints_MaxRounds": {
+      "type": "input",
+      "label": "最大领取轮数",
+      "description": "络米足迹手册常驻与分类页签最多尝试领取的轮数，范围 1–100，默认 40。",
+      "inputs": [
+        {
+          "name": "max_rounds",
+          "label": "最大轮数（1–100）",
+          "pipeline_type": "int",
+          "default": "40",
+          "verify": "^([1-9]|[1-9][0-9]|100)$",
+          "pattern_msg": "请输入 1 到 100 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitClaimFootprints": {
+          "custom_action_param": {
+            "max_rounds": "{max_rounds}"
+          }
+        }
+      }
+    },
+    "Encyclopedia_MaxRounds": {
+      "type": "input",
+      "label": "最大领取轮数",
+      "description": "万象收藏图鉴最多尝试扫描角标与领取奖励的轮数，范围 1–100，默认 30。",
+      "inputs": [
+        {
+          "name": "max_rounds",
+          "label": "最大轮数（1–100）",
+          "pipeline_type": "int",
+          "default": "30",
+          "verify": "^([1-9]|[1-9][0-9]|100)$",
+          "pattern_msg": "请输入 1 到 100 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitClaimEncyclopedia": {
+          "custom_action_param": {
+            "max_rounds": "{max_rounds}"
+          }
+        }
+      }
+    },
+    "BazaarDaily_MaxRounds": {
+      "type": "input",
+      "label": "最大领取轮数",
+      "description": "星空街市日常面板最多尝试领取的轮数，范围 1–50，默认 12。",
+      "inputs": [
+        {
+          "name": "max_rounds",
+          "label": "最大轮数（1–50）",
+          "pipeline_type": "int",
+          "default": "12",
+          "verify": "^([1-9]|[1-4][0-9]|50)$",
+          "pattern_msg": "请输入 1 到 50 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitClaimBazaarDaily": {
+          "custom_action_param": {
+            "max_rounds": "{max_rounds}"
+          }
+        }
+      }
+    },
+    "Redeem_UseBuiltin": {
+      "type": "switch",
+      "label": "使用内置公测兑换码",
+      "description": "自动读取随包附带的 11 个公测兑换码逐一尝试兑换；关闭后仅兑换下方填写的自定义码。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitRedeemCodes": {
+              "custom_action_param": {
+                "use_builtin": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭（仅兑换自定义码）",
+          "pipeline_override": {
+            "PetitRedeemCodes": {
+              "custom_action_param": {
+                "use_builtin": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Redeem_CustomCodes": {
+      "type": "input",
+      "label": "自定义补充兑换码",
+      "description": "可选；支持一次填入多个兑换码，使用英文逗号、中文逗号或空格分隔，留空则不追加。",
+      "inputs": [
+        {
+          "name": "custom_codes",
+          "label": "兑换码列表（可选）",
+          "pipeline_type": "string",
+          "default": ""
+        }
+      ],
+      "pipeline_override": {
+        "PetitRedeemCodes": {
+          "custom_action_param": {
+            "custom_codes": "{custom_codes}"
+          }
+        }
+      }
+    },
+    "NpcChat_TargetName": {
+      "type": "input",
+      "label": "目标友邻名称",
+      "description": "可选；留空则与当前身旁或对话中的友邻交互，填写名称后优先匹配对应名牌与选项。",
+      "inputs": [
+        {
+          "name": "target_name",
+          "label": "友邻名称（可选）",
+          "pipeline_type": "string",
+          "default": ""
+        }
+      ],
+      "pipeline_override": {
+        "PetitNpcChat": {
+          "custom_action_param": {
+            "target_name": "{target_name}"
+          }
+        }
+      }
+    },
+    "NpcChat_Rounds": {
+      "type": "input",
+      "label": "对话轮数",
+      "description": "连续发起并完成的对话次数，范围 1–20，默认 3。",
+      "inputs": [
+        {
+          "name": "rounds",
+          "label": "对话轮数（1–20）",
+          "pipeline_type": "int",
+          "default": "3",
+          "verify": "^([1-9]|1[0-9]|20)$",
+          "pattern_msg": "请输入 1 到 20 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitNpcChat": {
+          "custom_action_param": {
+            "rounds": "{rounds}"
+          }
+        }
+      }
+    },
+    "NpcChat_PreferGoldChoice": {
+      "type": "switch",
+      "label": "优先选择金色选项",
+      "description": "遇到分支选项胶囊时优先点击金色任务或好感选项；关闭后遇选项暂停或按常规顺序推进。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitNpcChat": {
+              "custom_action_param": {
+                "prefer_gold_choice": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitNpcChat": {
+              "custom_action_param": {
+                "prefer_gold_choice": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Fishing_MaxCasts": {
+      "type": "input",
+      "label": "计划抛竿次数",
+      "description": "允许范围 1–200，默认 20；达到次数或检测到背包已满、鱼竿损坏时自动停止。",
+      "inputs": [
+        {
+          "name": "max_casts",
+          "label": "抛竿次数（1–200）",
+          "pipeline_type": "int",
+          "default": "20",
+          "verify": "^([1-9]|[1-9][0-9]|1[0-9][0-9]|200)$",
+          "pattern_msg": "请输入 1 到 200 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitFixedFishing": {
+          "custom_action_param": {
+            "max_casts": "{max_casts}"
+          }
+        }
+      }
+    },
+    "Fishing_CastHoldMs": {
+      "type": "input",
+      "label": "抛竿蓄力时长（毫秒）",
+      "description": "按住抛竿按钮的蓄力毫秒数，范围 80–1500，默认 350（中抛）。",
+      "inputs": [
+        {
+          "name": "cast_hold_ms",
+          "label": "蓄力毫秒数（80–1500）",
+          "pipeline_type": "int",
+          "default": "350",
+          "verify": "^([89][0-9]|[1-9][0-9][0-9]|1[0-4][0-9][0-9]|1500)$",
+          "pattern_msg": "请输入 80 到 1500 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitFixedFishing": {
+          "custom_action_param": {
+            "cast_hold_ms": "{cast_hold_ms}"
+          }
+        }
+      }
+    },
+    "Fishing_BiteTimeoutS": {
+      "type": "input",
+      "label": "等咬钩超时（秒）",
+      "description": "单次抛竿后等待鱼儿咬钩的最长秒数，范围 8–40，默认 18；超时后自动收竿重抛。",
+      "inputs": [
+        {
+          "name": "bite_timeout_s",
+          "label": "咬钩超时秒数（8–40）",
+          "pipeline_type": "int",
+          "default": "18",
+          "verify": "^([89]|[1-3][0-9]|40)$",
+          "pattern_msg": "请输入 8 到 40 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitFixedFishing": {
+          "custom_action_param": {
+            "bite_timeout_s": "{bite_timeout_s}"
+          }
+        }
+      }
+    },
+    "Fishing_ReelTimeoutS": {
+      "type": "input",
+      "label": "收竿超时（秒）",
+      "description": "单次咬钩后拉线收竿的最长秒数，范围 15–60，默认 45；超时自动松手防卡死。",
+      "inputs": [
+        {
+          "name": "reel_timeout_s",
+          "label": "收竿超时秒数（15–60）",
+          "pipeline_type": "int",
+          "default": "45",
+          "verify": "^(1[5-9]|[2-5][0-9]|60)$",
+          "pattern_msg": "请输入 15 到 60 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitFixedFishing": {
+          "custom_action_param": {
+            "reel_timeout_s": "{reel_timeout_s}"
+          }
+        }
+      }
+    },
+    "Fishing_AutoAim": {
+      "type": "switch",
+      "label": "自动瞄准鱼影",
+      "description": "抛竿前检测视野内鱼影位置并微调蓄力落点与视角；关闭则按固定时长直接抛竿。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitFixedFishing": {
+              "custom_action_param": {
+                "auto_aim": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitFixedFishing": {
+              "custom_action_param": {
+                "auto_aim": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Fishing_TargetQuality": {
+      "type": "select",
+      "label": "目标鱼影品质",
+      "description": "按鱼影体型与金光特征筛选抛竿目标，默认「全部鱼影」。",
+      "default_case": "all",
+      "cases": [
+        {
+          "name": "all",
+          "label": "全部鱼影（推荐）",
+          "pipeline_override": {
+            "PetitFixedFishing": {
+              "custom_action_param": {
+                "target_quality": "all"
+              }
+            }
+          }
+        },
+        {
+          "name": "small",
+          "label": "仅小型鱼影",
+          "pipeline_override": {
+            "PetitFixedFishing": {
+              "custom_action_param": {
+                "target_quality": "small"
+              }
+            }
+          }
+        },
+        {
+          "name": "medium",
+          "label": "仅中型鱼影",
+          "pipeline_override": {
+            "PetitFixedFishing": {
+              "custom_action_param": {
+                "target_quality": "medium"
+              }
+            }
+          }
+        },
+        {
+          "name": "large",
+          "label": "仅大型鱼影",
+          "pipeline_override": {
+            "PetitFixedFishing": {
+              "custom_action_param": {
+                "target_quality": "large"
+              }
+            }
+          }
+        },
+        {
+          "name": "golden",
+          "label": "仅金色稀有鱼影",
+          "pipeline_override": {
+            "PetitFixedFishing": {
+              "custom_action_param": {
+                "target_quality": "golden"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Fishing_UseOnnx": {
+      "type": "switch",
+      "label": "启用 ONNX 鱼影模型辅助",
+      "description": "优先融合内置 YOLO 鱼影检测模型与多光照纯视觉分割；精简包无模型时自动静默降级为纯视觉。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitFixedFishing": {
+              "custom_action_param": {
+                "use_onnx": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitFixedFishing": {
+              "custom_action_param": {
+                "use_onnx": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Fishing_AutoEat": {
+      "type": "switch",
+      "label": "零饥饿自动吃食",
+      "description": "抛竿前与空挥回退时检测饥饿值是否为 0，已装备快捷食物时自动进食，耗尽或过饱时安全熔断。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitFixedFishing": {
+              "custom_action_param": {
+                "auto_eat": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitFixedFishing": {
+              "custom_action_param": {
+                "auto_eat": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Fishing_OcrCatchName": {
+      "type": "switch",
+      "label": "OCR 统计渔获名称",
+      "description": "收竿后复用内置 PP-OCRv6 识别新图鉴对白与左侧获得物品提示中的鱼名并在日志汇总。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitFixedFishing": {
+              "custom_action_param": {
+                "ocr_catch_name": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitFixedFishing": {
+              "custom_action_param": {
+                "ocr_catch_name": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Fishing_GentleRedline": {
+      "type": "switch",
+      "label": "红线温和脉冲防断线",
+      "description": "鱼线变红时立即松手并采用脉冲点按缓钓（Shizuku 与 Root 为 45ms 按住、115ms 松开；无障碍自动降级为 85ms、195ms）。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitFixedFishing": {
+              "custom_action_param": {
+                "gentle_redline": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭（仅松手待恢复）",
+          "pipeline_override": {
+            "PetitFixedFishing": {
+              "custom_action_param": {
+                "gentle_redline": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "CoastalFish_MaxCatches": {
+      "type": "input",
+      "label": "目标钓获数量",
+      "description": "达到该钓获数或超出巡逻时长上限时自动停止，范围 1–200，默认 20。",
+      "inputs": [
+        {
+          "name": "max_catches",
+          "label": "钓获数量（1–200）",
+          "pipeline_type": "int",
+          "default": "20",
+          "verify": "^([1-9]|[1-9][0-9]|1[0-9][0-9]|200)$",
+          "pattern_msg": "请输入 1 到 200 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitCoastalFishing": {
+          "custom_action_param": {
+            "max_catches": "{max_catches}"
+          }
+        }
+      }
+    },
+    "CoastalFish_PatrolMinutes": {
+      "type": "input",
+      "label": "最长巡逻时长（分钟）",
+      "description": "海岸巡逻海钓的最长运行时长，范围 1–180，默认 15。",
+      "inputs": [
+        {
+          "name": "patrol_minutes",
+          "label": "巡逻分钟数（1–180）",
+          "pipeline_type": "int",
+          "default": "15",
+          "verify": "^([1-9]|[1-9][0-9]|1[0-7][0-9]|180)$",
+          "pattern_msg": "请输入 1 到 180 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitCoastalFishing": {
+          "custom_action_param": {
+            "patrol_minutes": "{patrol_minutes}"
+          }
+        }
+      }
+    },
+    "CoastalFish_PatrolMode": {
+      "type": "select",
+      "label": "巡逻路线模式",
+      "description": "往返循环在遇到礁石或栈桥尽头时自动掉头续跑；单程模式跑完一趟后结束。",
+      "default_case": "loop",
+      "cases": [
+        {
+          "name": "loop",
+          "label": "往返循环巡逻（推荐）",
+          "pipeline_override": {
+            "PetitCoastalFishing": {
+              "custom_action_param": {
+                "patrol_mode": "loop"
+              }
+            }
+          }
+        },
+        {
+          "name": "one_way",
+          "label": "单程巡逻一遍即停",
+          "pipeline_override": {
+            "PetitCoastalFishing": {
+              "custom_action_param": {
+                "patrol_mode": "one_way"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "CoastalFish_TargetQuality": {
+      "type": "select",
+      "label": "目标鱼影品质",
+      "description": "筛选要停步瞄准抛竿的鱼影品质，默认「全部鱼影」。",
+      "default_case": "all",
+      "cases": [
+        {
+          "name": "all",
+          "label": "全部鱼影（推荐）",
+          "pipeline_override": {
+            "PetitCoastalFishing": {
+              "custom_action_param": {
+                "target_quality": "all"
+              }
+            }
+          }
+        },
+        {
+          "name": "small",
+          "label": "仅小型鱼影",
+          "pipeline_override": {
+            "PetitCoastalFishing": {
+              "custom_action_param": {
+                "target_quality": "small"
+              }
+            }
+          }
+        },
+        {
+          "name": "medium",
+          "label": "仅中型鱼影",
+          "pipeline_override": {
+            "PetitCoastalFishing": {
+              "custom_action_param": {
+                "target_quality": "medium"
+              }
+            }
+          }
+        },
+        {
+          "name": "large",
+          "label": "仅大型鱼影",
+          "pipeline_override": {
+            "PetitCoastalFishing": {
+              "custom_action_param": {
+                "target_quality": "large"
+              }
+            }
+          }
+        },
+        {
+          "name": "golden",
+          "label": "仅金色稀有鱼影",
+          "pipeline_override": {
+            "PetitCoastalFishing": {
+              "custom_action_param": {
+                "target_quality": "golden"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "CoastalFish_AutoEat": {
+      "type": "switch",
+      "label": "零饥饿自动吃食",
+      "description": "抛竿前检测零饥饿并自动吃快捷食物，过饱或食物耗尽时安全熔断。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitCoastalFishing": {
+              "custom_action_param": {
+                "auto_eat": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitCoastalFishing": {
+              "custom_action_param": {
+                "auto_eat": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "CoastalFish_OcrCatchName": {
+      "type": "switch",
+      "label": "OCR 统计渔获名称",
+      "description": "收竿后识别新图鉴对白与左侧获得提示中的鱼名并汇总到日志。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitCoastalFishing": {
+              "custom_action_param": {
+                "ocr_catch_name": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitCoastalFishing": {
+              "custom_action_param": {
+                "ocr_catch_name": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "CoastalFish_GentleRedline": {
+      "type": "switch",
+      "label": "红线温和脉冲防断线",
+      "description": "鱼线变红时自动松手并切换脉冲点按缓钓，无障碍模式自动切换保守节奏。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitCoastalFishing": {
+              "custom_action_param": {
+                "gentle_redline": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭（仅松手待恢复）",
+          "pipeline_override": {
+            "PetitCoastalFishing": {
+              "custom_action_param": {
+                "gentle_redline": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "CoastalFish_UseOnnx": {
+      "type": "switch",
+      "label": "启用 ONNX 鱼影模型辅助",
+      "description": "融合 ONNX 鱼影检测与多光照水域分割（晴天、翡翠晨光、黄昏晚霞、强日落与热带浅海）；缺失模型自动降级。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitCoastalFishing": {
+              "custom_action_param": {
+                "use_onnx": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitCoastalFishing": {
+              "custom_action_param": {
+                "use_onnx": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "RiverFish_MaxCatches": {
+      "type": "input",
+      "label": "目标钓获数量",
+      "description": "达到该钓获数或超出巡逻时长时停止，范围 1–200，默认 20。",
+      "inputs": [
+        {
+          "name": "max_catches",
+          "label": "钓获数量（1–200）",
+          "pipeline_type": "int",
+          "default": "20",
+          "verify": "^([1-9]|[1-9][0-9]|1[0-9][0-9]|200)$",
+          "pattern_msg": "请输入 1 到 200 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitRiverFishing": {
+          "custom_action_param": {
+            "max_catches": "{max_catches}"
+          }
+        }
+      }
+    },
+    "RiverFish_PatrolMinutes": {
+      "type": "input",
+      "label": "最长巡逻时长（分钟）",
+      "description": "河道巡逻钓鱼的最长运行时长，范围 1–180，默认 15。",
+      "inputs": [
+        {
+          "name": "patrol_minutes",
+          "label": "巡逻分钟数（1–180）",
+          "pipeline_type": "int",
+          "default": "15",
+          "verify": "^([1-9]|[1-9][0-9]|1[0-7][0-9]|180)$",
+          "pattern_msg": "请输入 1 到 180 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitRiverFishing": {
+          "custom_action_param": {
+            "patrol_minutes": "{patrol_minutes}"
+          }
+        }
+      }
+    },
+    "RiverFish_PatrolMode": {
+      "type": "select",
+      "label": "巡逻路线模式",
+      "description": "往返循环沿河岸自动掉头续跑；单程模式巡完一趟后结束。",
+      "default_case": "loop",
+      "cases": [
+        {
+          "name": "loop",
+          "label": "往返循环巡逻（推荐）",
+          "pipeline_override": {
+            "PetitRiverFishing": {
+              "custom_action_param": {
+                "patrol_mode": "loop"
+              }
+            }
+          }
+        },
+        {
+          "name": "one_way",
+          "label": "单程巡逻一遍即停",
+          "pipeline_override": {
+            "PetitRiverFishing": {
+              "custom_action_param": {
+                "patrol_mode": "one_way"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "RiverFish_AutoEat": {
+      "type": "switch",
+      "label": "零饥饿自动吃食",
+      "description": "抛竿前检测零饥饿并自动吃快捷食物，过饱或食物耗尽时安全熔断。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitRiverFishing": {
+              "custom_action_param": {
+                "auto_eat": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitRiverFishing": {
+              "custom_action_param": {
+                "auto_eat": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "RiverFish_OcrCatchName": {
+      "type": "switch",
+      "label": "OCR 统计渔获名称",
+      "description": "收竿后识别新图鉴对白与左侧获得提示中的鱼名并汇总到日志。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitRiverFishing": {
+              "custom_action_param": {
+                "ocr_catch_name": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitRiverFishing": {
+              "custom_action_param": {
+                "ocr_catch_name": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "RiverFish_GentleRedline": {
+      "type": "switch",
+      "label": "红线温和脉冲防断线",
+      "description": "鱼线变红时自动松手并采用脉冲点按缓钓，无障碍模式自动切换保守节奏。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitRiverFishing": {
+              "custom_action_param": {
+                "gentle_redline": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭（仅松手待恢复）",
+          "pipeline_override": {
+            "PetitRiverFishing": {
+              "custom_action_param": {
+                "gentle_redline": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "RiverFish_UseOnnx": {
+      "type": "switch",
+      "label": "启用 ONNX 鱼影模型辅助",
+      "description": "融合 ONNX 鱼影检测与河道水域分割；缺失模型自动降级为纯视觉。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitRiverFishing": {
+              "custom_action_param": {
+                "use_onnx": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitRiverFishing": {
+              "custom_action_param": {
+                "use_onnx": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "BazaarFish_MaxCatches": {
+      "type": "input",
+      "label": "目标钓获数量",
+      "description": "达到该钓获数或超出巡逻时长时停止，范围 1–200，默认 20。",
+      "inputs": [
+        {
+          "name": "max_catches",
+          "label": "钓获数量（1–200）",
+          "pipeline_type": "int",
+          "default": "20",
+          "verify": "^([1-9]|[1-9][0-9]|1[0-9][0-9]|200)$",
+          "pattern_msg": "请输入 1 到 200 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitBazaarBridgeFishing": {
+          "custom_action_param": {
+            "max_catches": "{max_catches}"
+          }
+        }
+      }
+    },
+    "BazaarFish_PatrolMinutes": {
+      "type": "input",
+      "label": "最长巡逻时长（分钟）",
+      "description": "星空街市绕桥钓鱼的最长运行时长，范围 1–180，默认 15。",
+      "inputs": [
+        {
+          "name": "patrol_minutes",
+          "label": "巡逻分钟数（1–180）",
+          "pipeline_type": "int",
+          "default": "15",
+          "verify": "^([1-9]|[1-9][0-9]|1[0-7][0-9]|180)$",
+          "pattern_msg": "请输入 1 到 180 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitBazaarBridgeFishing": {
+          "custom_action_param": {
+            "patrol_minutes": "{patrol_minutes}"
+          }
+        }
+      }
+    },
+    "BazaarFish_AvoidCompetition": {
+      "type": "switch",
+      "label": "礼貌避让其他玩家",
+      "description": "检测到同一桥角已有其他玩家正在下竿时主动跳过并前往下一个桥角。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitBazaarBridgeFishing": {
+              "custom_action_param": {
+                "avoid_competition": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitBazaarBridgeFishing": {
+              "custom_action_param": {
+                "avoid_competition": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "BazaarFish_AutoEat": {
+      "type": "switch",
+      "label": "零饥饿自动吃食",
+      "description": "抛竿前检测零饥饿并自动吃快捷食物，过饱或食物耗尽时安全熔断。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitBazaarBridgeFishing": {
+              "custom_action_param": {
+                "auto_eat": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitBazaarBridgeFishing": {
+              "custom_action_param": {
+                "auto_eat": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "BazaarFish_OcrCatchName": {
+      "type": "switch",
+      "label": "OCR 统计渔获名称",
+      "description": "收竿后识别新图鉴对白与左侧获得提示中的鱼名并汇总到日志。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitBazaarBridgeFishing": {
+              "custom_action_param": {
+                "ocr_catch_name": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitBazaarBridgeFishing": {
+              "custom_action_param": {
+                "ocr_catch_name": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "BazaarFish_GentleRedline": {
+      "type": "switch",
+      "label": "红线温和脉冲防断线",
+      "description": "鱼线变红时自动松手并采用脉冲点按缓钓，无障碍模式自动切换保守节奏。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitBazaarBridgeFishing": {
+              "custom_action_param": {
+                "gentle_redline": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭（仅松手待恢复）",
+          "pipeline_override": {
+            "PetitBazaarBridgeFishing": {
+              "custom_action_param": {
+                "gentle_redline": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "BazaarFish_UseOnnx": {
+      "type": "switch",
+      "label": "启用 ONNX 鱼影模型辅助",
+      "description": "融合 ONNX 鱼影检测与运河水域分割；缺失模型自动降级为纯视觉。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitBazaarBridgeFishing": {
+              "custom_action_param": {
+                "use_onnx": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitBazaarBridgeFishing": {
+              "custom_action_param": {
+                "use_onnx": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "CoastalPickup_FilterMode": {
+      "type": "select",
+      "label": "拾取目标过滤",
+      "description": "默认仅拾取贝壳与珊瑚枝，避免误捡杂物或反复触发 NPC 对话。",
+      "default_case": "shell_coral",
+      "cases": [
+        {
+          "name": "shell_coral",
+          "label": "贝壳与珊瑚枝（推荐）",
+          "pipeline_override": {
+            "PetitCoastalPickup": {
+              "custom_action_param": {
+                "filter_mode": "shell_coral"
+              }
+            }
+          }
+        },
+        {
+          "name": "all",
+          "label": "全部可拾取物",
+          "pipeline_override": {
+            "PetitCoastalPickup": {
+              "custom_action_param": {
+                "filter_mode": "all"
+              }
+            }
+          }
+        },
+        {
+          "name": "shell",
+          "label": "仅贝壳类",
+          "pipeline_override": {
+            "PetitCoastalPickup": {
+              "custom_action_param": {
+                "filter_mode": "shell"
+              }
+            }
+          }
+        },
+        {
+          "name": "coral",
+          "label": "仅珊瑚枝",
+          "pipeline_override": {
+            "PetitCoastalPickup": {
+              "custom_action_param": {
+                "filter_mode": "coral"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "CoastalPickup_BlockSnowball": {
+      "type": "switch",
+      "label": "屏蔽雪球拾取",
+      "description": "冬季场景下自动跳过雪球名牌，防止背包被雪球塞满。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitCoastalPickup": {
+              "custom_action_param": {
+                "block_snowball": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitCoastalPickup": {
+              "custom_action_param": {
+                "block_snowball": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "CoastalPickup_PatrolMode": {
+      "type": "select",
+      "label": "巡逻路线模式",
+      "description": "往返循环在海岸双道间交替巡逻；单程模式扫完一趟即结束本轮。",
+      "default_case": "loop",
+      "cases": [
+        {
+          "name": "loop",
+          "label": "往返循环巡逻（推荐）",
+          "pipeline_override": {
+            "PetitCoastalPickup": {
+              "custom_action_param": {
+                "patrol_mode": "loop"
+              }
+            }
+          }
+        },
+        {
+          "name": "one_way",
+          "label": "单程巡逻一遍即停",
+          "pipeline_override": {
+            "PetitCoastalPickup": {
+              "custom_action_param": {
+                "patrol_mode": "one_way"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "CoastalPickup_PatrolMinutes": {
+      "type": "input",
+      "label": "单轮巡逻时长（分钟）",
+      "description": "每轮海岸赶海巡逻的运行时长，范围 1–120，默认 5。",
+      "inputs": [
+        {
+          "name": "patrol_minutes",
+          "label": "单轮分钟数（1–120）",
+          "pipeline_type": "int",
+          "default": "5",
+          "verify": "^([1-9]|[1-9][0-9]|1[01][0-9]|120)$",
+          "pattern_msg": "请输入 1 到 120 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitCoastalPickup": {
+          "custom_action_param": {
+            "patrol_minutes": "{patrol_minutes}"
+          }
+        }
+      }
+    },
+    "CoastalPickup_IntervalMinutes": {
+      "type": "input",
+      "label": "轮间刷新间隔（分钟）",
+      "description": "多轮定时赶海时相邻两轮之间的等待分钟数，范围 1–240，默认 30。",
+      "inputs": [
+        {
+          "name": "interval_minutes",
+          "label": "间隔分钟数（1–240）",
+          "pipeline_type": "int",
+          "default": "30",
+          "verify": "^([1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-3][0-9]|240)$",
+          "pattern_msg": "请输入 1 到 240 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitCoastalPickup": {
+          "custom_action_param": {
+            "interval_minutes": "{interval_minutes}"
+          }
+        }
+      }
+    },
+    "CoastalPickup_MaxCycles": {
+      "type": "input",
+      "label": "最大循环轮数",
+      "description": "允许范围 0–50，默认 1（仅跑一轮）；填 0 表示持续按间隔循环直至手动停止。",
+      "inputs": [
+        {
+          "name": "max_cycles",
+          "label": "循环轮数（0–50）",
+          "pipeline_type": "int",
+          "default": "1",
+          "verify": "^(0|[1-9]|[1-4][0-9]|50)$",
+          "pattern_msg": "请输入 0 到 50 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitCoastalPickup": {
+          "custom_action_param": {
+            "max_cycles": "{max_cycles}"
+          }
+        }
+      }
+    },
+    "CoastalPickup_EnableTongs": {
+      "type": "switch",
+      "label": "联动钳子赶海",
+      "description": "巡逻期间同步识别黄色钳子图标并触发赶海抓取。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitCoastalPickup": {
+              "custom_action_param": {
+                "enable_tongs": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitCoastalPickup": {
+              "custom_action_param": {
+                "enable_tongs": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "CoastalPickup_AutoEat": {
+      "type": "switch",
+      "label": "零饥饿自动吃食",
+      "description": "赶海钳子耗体力前检测零饥饿并自动补食。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitCoastalPickup": {
+              "custom_action_param": {
+                "auto_eat": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitCoastalPickup": {
+              "custom_action_param": {
+                "auto_eat": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Explore_EnableRhythm": {
+      "type": "switch",
+      "label": "自动节拍演奏（最高优先级）",
+      "description": "检测到演奏横幅后独占接管听音记录与三键回放，直至本曲结束。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitExplorationAssist": {
+              "custom_action_param": {
+                "enable_rhythm": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitExplorationAssist": {
+              "custom_action_param": {
+                "enable_rhythm": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Explore_EnableDialogue": {
+      "type": "switch",
+      "label": "自动对话推进",
+      "description": "检测到奶油气泡与引号时自动推进对话；激活期间自动抑制拾取、跳跃与工具动作。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitExplorationAssist": {
+              "custom_action_param": {
+                "enable_dialogue": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitExplorationAssist": {
+              "custom_action_param": {
+                "enable_dialogue": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Explore_EnableAutoEat": {
+      "type": "switch",
+      "label": "零饥饿自动吃食",
+      "description": "定期与耗体力工具触发前检查饥饿值是否为 0，进食后保留短暂保护期。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitExplorationAssist": {
+              "custom_action_param": {
+                "enable_auto_eat": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitExplorationAssist": {
+              "custom_action_param": {
+                "enable_auto_eat": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Explore_EnableAutoReel": {
+      "type": "switch",
+      "label": "自动提竿收线",
+      "description": "手动抛竿后自动识别咬钩金光并脉冲控线收竿。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitExplorationAssist": {
+              "custom_action_param": {
+                "enable_auto_reel": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitExplorationAssist": {
+              "custom_action_param": {
+                "enable_auto_reel": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Explore_EnablePickup": {
+      "type": "switch",
+      "label": "自动拾取地上物品",
+      "description": "检测到拾取提示并经名牌过滤后自动点击交互键。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitExplorationAssist": {
+              "custom_action_param": {
+                "enable_pickup": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitExplorationAssist": {
+              "custom_action_param": {
+                "enable_pickup": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Explore_EnableAutoJump": {
+      "type": "switch",
+      "label": "自动跳跃提示",
+      "description": "检测到右下角黄色跳跃提示时自动点击跳跃键。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitExplorationAssist": {
+              "custom_action_param": {
+                "enable_auto_jump": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitExplorationAssist": {
+              "custom_action_param": {
+                "enable_auto_jump": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Explore_EnableTongs": {
+      "type": "switch",
+      "label": "自动钳子赶海",
+      "description": "识别沙滩黄色钳子提示图标自动点击抓取，同帧与捕虫互斥。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitExplorationAssist": {
+              "custom_action_param": {
+                "enable_tongs": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitExplorationAssist": {
+              "custom_action_param": {
+                "enable_tongs": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Explore_EnableBugCatch": {
+      "type": "switch",
+      "label": "自动捕虫网抓取",
+      "description": "识别黄色捕虫提示图标自动挥网捕捉。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitExplorationAssist": {
+              "custom_action_param": {
+                "enable_bug_catch": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitExplorationAssist": {
+              "custom_action_param": {
+                "enable_bug_catch": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Explore_EnableCooking": {
+      "type": "switch",
+      "label": "自动烹饪跳过与确认",
+      "description": "烹饪动画阶段自动跳过并确认出锅奖励弹窗。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitExplorationAssist": {
+              "custom_action_param": {
+                "enable_cooking": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitExplorationAssist": {
+              "custom_action_param": {
+                "enable_cooking": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Explore_EnableFootprints": {
+      "type": "switch",
+      "label": "顺手领取络米足迹",
+      "description": "手动打开足迹手册界面时自动识别并领取可见奖励（默认关闭）。",
+      "default_case": "off",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启",
+          "pipeline_override": {
+            "PetitExplorationAssist": {
+              "custom_action_param": {
+                "enable_footprints": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭（推荐）",
+          "pipeline_override": {
+            "PetitExplorationAssist": {
+              "custom_action_param": {
+                "enable_footprints": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Explore_EnableEncyclopedia": {
+      "type": "switch",
+      "label": "顺手领取万象收藏图鉴",
+      "description": "手动打开图鉴界面时自动识别礼物角标并领取奖励（默认关闭）。",
+      "default_case": "off",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启",
+          "pipeline_override": {
+            "PetitExplorationAssist": {
+              "custom_action_param": {
+                "enable_encyclopedia": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭（推荐）",
+          "pipeline_override": {
+            "PetitExplorationAssist": {
+              "custom_action_param": {
+                "enable_encyclopedia": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Explore_BlockSnowball": {
+      "type": "switch",
+      "label": "拾取屏蔽雪球",
+      "description": "开启自动拾取时自动忽略雪球，避免背包杂物堆积。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitExplorationAssist": {
+              "custom_action_param": {
+                "block_snowball": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitExplorationAssist": {
+              "custom_action_param": {
+                "block_snowball": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Explore_PickupWhitelist": {
+      "type": "input",
+      "label": "拾取白名单关键词",
+      "description": "可选；填入关键词（逗号或空格分隔）后仅拾取名称命中的物品，留空表示不限制。",
+      "inputs": [
+        {
+          "name": "pickup_whitelist",
+          "label": "白名单（可选）",
+          "pipeline_type": "string",
+          "default": ""
+        }
+      ],
+      "pipeline_override": {
+        "PetitExplorationAssist": {
+          "custom_action_param": {
+            "pickup_whitelist": "{pickup_whitelist}"
+          }
+        }
+      }
+    },
+    "Explore_PickupBlacklist": {
+      "type": "input",
+      "label": "拾取黑名单关键词",
+      "description": "可选；填入要跳过的物品名称关键词（逗号或空格分隔），留空则仅按雪球开关过滤。",
+      "inputs": [
+        {
+          "name": "pickup_blacklist",
+          "label": "黑名单（可选）",
+          "pipeline_type": "string",
+          "default": ""
+        }
+      ],
+      "pipeline_override": {
+        "PetitExplorationAssist": {
+          "custom_action_param": {
+            "pickup_blacklist": "{pickup_blacklist}"
+          }
+        }
+      }
+    },
+    "Explore_PauseOnChoice": {
+      "type": "switch",
+      "label": "对话遇选项胶囊暂停",
+      "description": "自动对话检测到金色任务选项或炭黑分支选项时暂停，交由玩家手动选择。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitExplorationAssist": {
+              "custom_action_param": {
+                "pause_on_choice": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitExplorationAssist": {
+              "custom_action_param": {
+                "pause_on_choice": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Explore_MaxMinutes": {
+      "type": "input",
+      "label": "最长运行时长（分钟）",
+      "description": "允许范围 0–480，默认 0（常驻运行直至手动或急停终止）。",
+      "inputs": [
+        {
+          "name": "max_minutes",
+          "label": "分钟数（0–480）",
+          "pipeline_type": "int",
+          "default": "0",
+          "verify": "^(0|[1-9]|[1-9][0-9]|[1-3][0-9][0-9]|4[0-7][0-9]|480)$",
+          "pattern_msg": "请输入 0 到 480 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitExplorationAssist": {
+          "custom_action_param": {
+            "max_minutes": "{max_minutes}"
+          }
+        }
+      }
+    },
+    "Cooking_MaxDishes": {
+      "type": "input",
+      "label": "计划烹饪道数",
+      "description": "允许范围 0–200，默认 20；填 0 表示持续运行直至手动停止。",
+      "inputs": [
+        {
+          "name": "max_dishes",
+          "label": "烹饪道数（0–200）",
+          "pipeline_type": "int",
+          "default": "20",
+          "verify": "^(0|[1-9]|[1-9][0-9]|1[0-9][0-9]|200)$",
+          "pattern_msg": "请输入 0 到 200 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitAutoCooking": {
+          "custom_action_param": {
+            "max_dishes": "{max_dishes}"
+          }
+        }
+      }
+    },
+    "Cooking_SkipAnimation": {
+      "type": "switch",
+      "label": "自动跳过烹饪动画",
+      "description": "识别右上角跳过图标后自动点击加速出锅。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitAutoCooking": {
+              "custom_action_param": {
+                "skip_animation": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitAutoCooking": {
+              "custom_action_param": {
+                "skip_animation": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Cooking_AutoConfirm": {
+      "type": "switch",
+      "label": "自动确认出锅奖励",
+      "description": "自动关闭料理展示叶饰与获得物品弹窗。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitAutoCooking": {
+              "custom_action_param": {
+                "auto_confirm": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitAutoCooking": {
+              "custom_action_param": {
+                "auto_confirm": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Pickup_BlockSnowball": {
+      "type": "switch",
+      "label": "屏蔽雪球拾取",
+      "description": "自动跳过冬季雪球拾取提示。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitAutoPickup": {
+              "custom_action_param": {
+                "block_snowball": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitAutoPickup": {
+              "custom_action_param": {
+                "block_snowball": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Pickup_Whitelist": {
+      "type": "input",
+      "label": "拾取白名单关键词",
+      "description": "可选；逗号或空格分隔，填写后仅拾取名称匹配的物品。",
+      "inputs": [
+        {
+          "name": "whitelist",
+          "label": "白名单（可选）",
+          "pipeline_type": "string",
+          "default": ""
+        }
+      ],
+      "pipeline_override": {
+        "PetitAutoPickup": {
+          "custom_action_param": {
+            "whitelist": "{whitelist}"
+          }
+        }
+      }
+    },
+    "Pickup_Blacklist": {
+      "type": "input",
+      "label": "拾取黑名单关键词",
+      "description": "可选；逗号或空格分隔，命中任意关键词时跳过拾取。",
+      "inputs": [
+        {
+          "name": "blacklist",
+          "label": "黑名单（可选）",
+          "pipeline_type": "string",
+          "default": ""
+        }
+      ],
+      "pipeline_override": {
+        "PetitAutoPickup": {
+          "custom_action_param": {
+            "blacklist": "{blacklist}"
+          }
+        }
+      }
+    },
+    "Pickup_MaxMinutes": {
+      "type": "input",
+      "label": "最长运行时长（分钟）",
+      "description": "允许范围 0–480，默认 0（常驻运行直至手动停止）。",
+      "inputs": [
+        {
+          "name": "max_minutes",
+          "label": "分钟数（0–480）",
+          "pipeline_type": "int",
+          "default": "0",
+          "verify": "^(0|[1-9]|[1-9][0-9]|[1-3][0-9][0-9]|4[0-7][0-9]|480)$",
+          "pattern_msg": "请输入 0 到 480 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitAutoPickup": {
+          "custom_action_param": {
+            "max_minutes": "{max_minutes}"
+          }
+        }
+      }
+    },
+    "BugCatch_MaxCatches": {
+      "type": "input",
+      "label": "目标捕捉数量",
+      "description": "允许范围 0–200，默认 0（不限次数直至手动停止）。",
+      "inputs": [
+        {
+          "name": "max_catches",
+          "label": "捕捉次数（0–200）",
+          "pipeline_type": "int",
+          "default": "0",
+          "verify": "^(0|[1-9]|[1-9][0-9]|1[0-9][0-9]|200)$",
+          "pattern_msg": "请输入 0 到 200 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitAutoBugCatch": {
+          "custom_action_param": {
+            "max_catches": "{max_catches}"
+          }
+        }
+      }
+    },
+    "BugCatch_AutoEat": {
+      "type": "switch",
+      "label": "零饥饿自动吃食",
+      "description": "挥网捕捉前检测零饥饿并自动吃快捷食物。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitAutoBugCatch": {
+              "custom_action_param": {
+                "auto_eat": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitAutoBugCatch": {
+              "custom_action_param": {
+                "auto_eat": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "BugCatch_MaxMinutes": {
+      "type": "input",
+      "label": "最长运行时长（分钟）",
+      "description": "允许范围 0–480，默认 0（常驻运行直至手动停止）。",
+      "inputs": [
+        {
+          "name": "max_minutes",
+          "label": "分钟数（0–480）",
+          "pipeline_type": "int",
+          "default": "0",
+          "verify": "^(0|[1-9]|[1-9][0-9]|[1-3][0-9][0-9]|4[0-7][0-9]|480)$",
+          "pattern_msg": "请输入 0 到 480 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitAutoBugCatch": {
+          "custom_action_param": {
+            "max_minutes": "{max_minutes}"
+          }
+        }
+      }
+    },
+    "Tongs_MaxCatches": {
+      "type": "input",
+      "label": "目标抓取数量",
+      "description": "允许范围 0–200，默认 0（不限次数直至手动停止）。",
+      "inputs": [
+        {
+          "name": "max_catches",
+          "label": "抓取次数（0–200）",
+          "pipeline_type": "int",
+          "default": "0",
+          "verify": "^(0|[1-9]|[1-9][0-9]|1[0-9][0-9]|200)$",
+          "pattern_msg": "请输入 0 到 200 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitAutoTongs": {
+          "custom_action_param": {
+            "max_catches": "{max_catches}"
+          }
+        }
+      }
+    },
+    "Tongs_AutoEat": {
+      "type": "switch",
+      "label": "零饥饿自动吃食",
+      "description": "使用钳子赶海前检测零饥饿并自动吃快捷食物。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitAutoTongs": {
+              "custom_action_param": {
+                "auto_eat": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitAutoTongs": {
+              "custom_action_param": {
+                "auto_eat": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Tongs_MaxMinutes": {
+      "type": "input",
+      "label": "最长运行时长（分钟）",
+      "description": "允许范围 0–480，默认 0（常驻运行直至手动停止）。",
+      "inputs": [
+        {
+          "name": "max_minutes",
+          "label": "分钟数（0–480）",
+          "pipeline_type": "int",
+          "default": "0",
+          "verify": "^(0|[1-9]|[1-9][0-9]|[1-3][0-9][0-9]|4[0-7][0-9]|480)$",
+          "pattern_msg": "请输入 0 到 480 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitAutoTongs": {
+          "custom_action_param": {
+            "max_minutes": "{max_minutes}"
+          }
+        }
+      }
+    },
+    "Rhythm_MaxSongs": {
+      "type": "input",
+      "label": "目标演奏场数",
+      "description": "允许范围 0–50，默认 0（持续监听并演奏直至手动停止）。",
+      "inputs": [
+        {
+          "name": "max_songs",
+          "label": "演奏场数（0–50）",
+          "pipeline_type": "int",
+          "default": "0",
+          "verify": "^(0|[1-9]|[1-4][0-9]|50)$",
+          "pattern_msg": "请输入 0 到 50 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitAutoRhythm": {
+          "custom_action_param": {
+            "max_songs": "{max_songs}"
+          }
+        }
+      }
+    },
+    "Rhythm_ReplayBiasMs": {
+      "type": "input",
+      "label": "节拍回放偏移（毫秒）",
+      "description": "微调按键提前或延后时间，范围 -100 到 100，默认 -15（负数表示提前触发以补偿触控延迟）。",
+      "inputs": [
+        {
+          "name": "replay_bias_ms",
+          "label": "偏移毫秒数（-100–100）",
+          "pipeline_type": "int",
+          "default": "-15",
+          "verify": "^(-?(100|[1-9][0-9]|[1-9])|0)$",
+          "pattern_msg": "请输入 -100 到 100 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitAutoRhythm": {
+          "custom_action_param": {
+            "replay_bias_ms": "{replay_bias_ms}"
+          }
+        }
+      }
+    },
+    "AutoReel_MaxCatches": {
+      "type": "input",
+      "label": "目标收竿数量",
+      "description": "允许范围 0–200，默认 0（常驻等待手动抛竿直至手动停止）。",
+      "inputs": [
+        {
+          "name": "max_catches",
+          "label": "收竿数量（0–200）",
+          "pipeline_type": "int",
+          "default": "0",
+          "verify": "^(0|[1-9]|[1-9][0-9]|1[0-9][0-9]|200)$",
+          "pattern_msg": "请输入 0 到 200 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitAutoReel": {
+          "custom_action_param": {
+            "max_catches": "{max_catches}"
+          }
+        }
+      }
+    },
+    "AutoReel_AutoEat": {
+      "type": "switch",
+      "label": "零饥饿自动吃食",
+      "description": "提竿前后检测零饥饿并自动吃快捷食物。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitAutoReel": {
+              "custom_action_param": {
+                "auto_eat": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitAutoReel": {
+              "custom_action_param": {
+                "auto_eat": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoReel_OcrCatchName": {
+      "type": "switch",
+      "label": "OCR 统计渔获名称",
+      "description": "收竿后识别新图鉴对白与左侧获得提示中的鱼名并汇总到日志。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitAutoReel": {
+              "custom_action_param": {
+                "ocr_catch_name": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitAutoReel": {
+              "custom_action_param": {
+                "ocr_catch_name": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AutoReel_GentleRedline": {
+      "type": "switch",
+      "label": "红线温和脉冲防断线",
+      "description": "鱼线变红时立即松手并采用脉冲点按缓钓，无障碍模式自动降级保守节奏。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitAutoReel": {
+              "custom_action_param": {
+                "gentle_redline": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭（仅松手待恢复）",
+          "pipeline_override": {
+            "PetitAutoReel": {
+              "custom_action_param": {
+                "gentle_redline": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Food_MaxEatAttempts": {
+      "type": "input",
+      "label": "单轮最大吃食尝试次数",
+      "description": "允许范围 1–5，默认 2；达到上限仍未脱离零饥饿状态时触发熔断停机，避免反复误触。",
+      "inputs": [
+        {
+          "name": "max_eat_attempts",
+          "label": "尝试次数（1–5）",
+          "pipeline_type": "int",
+          "default": "2",
+          "verify": "^[1-5]$",
+          "pattern_msg": "请输入 1 到 5 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitAutoEat": {
+          "custom_action_param": {
+            "max_eat_attempts": "{max_eat_attempts}"
+          }
+        }
+      }
+    },
+    "Dialogue_PauseOnChoice": {
+      "type": "switch",
+      "label": "遇选项胶囊暂停",
+      "description": "检测到金色任务选项或炭黑对话选项胶囊时暂停推进，交由玩家手动选择。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitAutoDialogue": {
+              "custom_action_param": {
+                "pause_on_choice": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭（忽略选项继续等待）",
+          "pipeline_override": {
+            "PetitAutoDialogue": {
+              "custom_action_param": {
+                "pause_on_choice": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Dialogue_TapWhileTyping": {
+      "type": "switch",
+      "label": "打字机阶段点按加速",
+      "description": "对话文本逐字展开期间点击继续区域加快显示；三点等待波浪期间始终暂停。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitAutoDialogue": {
+              "custom_action_param": {
+                "tap_while_typing": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭（仅出现泪滴箭头时点击）",
+          "pipeline_override": {
+            "PetitAutoDialogue": {
+              "custom_action_param": {
+                "tap_while_typing": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Nav_TargetName": {
+      "type": "input",
+      "label": "到达校验目标名称",
+      "description": "可选；填写目标友邻或地点名称用于到达交互胶囊 OCR 确认，留空则追踪当前屏幕信标直至消失。",
+      "inputs": [
+        {
+          "name": "target_name",
+          "label": "目标名称（可选）",
+          "pipeline_type": "string",
+          "default": ""
+        }
+      ],
+      "pipeline_override": {
+        "PetitAutoNavigate": {
+          "custom_action_param": {
+            "target_name": "{target_name}"
+          }
+        }
+      }
+    },
+    "Nav_TimeoutS": {
+      "type": "input",
+      "label": "寻路超时（秒）",
+      "description": "单次信标寻路的最长秒数，范围 15–600，默认 120。",
+      "inputs": [
+        {
+          "name": "timeout_s",
+          "label": "超时秒数（15–600）",
+          "pipeline_type": "int",
+          "default": "120",
+          "verify": "^(1[5-9]|[2-9][0-9]|[1-5][0-9][0-9]|600)$",
+          "pattern_msg": "请输入 15 到 600 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitAutoNavigate": {
+          "custom_action_param": {
+            "timeout_s": "{timeout_s}"
+          }
+        }
+      }
+    },
+    "Nav_AllowSprint": {
+      "type": "switch",
+      "label": "允许行进中冲刺",
+      "description": "直线步行稳定且远离目标近距抑制区时自动点击冲刺键提速。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitAutoNavigate": {
+              "custom_action_param": {
+                "allow_sprint": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitAutoNavigate": {
+              "custom_action_param": {
+                "allow_sprint": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Nav_AllowJump": {
+      "type": "switch",
+      "label": "允许自动跳跃脱困",
+      "description": "遇到黄色跳跃提示或陆地帧差停滞时自动尝试跳跃与侧翼绕行。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitAutoNavigate": {
+              "custom_action_param": {
+                "allow_jump": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitAutoNavigate": {
+              "custom_action_param": {
+                "allow_jump": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Inspect_Tag": {
+      "type": "input",
+      "label": "诊断快照标签",
+      "description": "用于区分导出快照文件名，仅允许 1 到 32 位英文字母、数字、下划线或短横线。",
+      "inputs": [
+        {
+          "name": "tag",
+          "label": "快照标签",
+          "pipeline_type": "string",
+          "default": "manual",
+          "verify": "^[a-zA-Z0-9_-]{1,32}$",
+          "pattern_msg": "请输入 1 到 32 位英文字母、数字、下划线或短横线"
+        }
+      ],
+      "pipeline_override": {
+        "PetitInspectUI": {
+          "custom_action_param": {
+            "tag": "{tag}"
+          }
+        }
+      }
+    }
+  },
+  "preset": [
+    {
+      "name": "DailyClaims",
+      "label": "日常领奖一条龙",
+      "description": "一键编排飞件箱、活动中心签到、络米足迹、万象收藏图鉴与星空街市日常领取；启动游戏、兑换码与关闭游戏默认取消勾选，可按需开启。",
+      "controller": [
+        "petit_android"
+      ],
+      "task": [
+        {
+          "name": "PetitStartApp",
+          "enabled": false,
+          "option": {
+            "StartApp_Package": {
+              "package": "com.miHoYo.Planet"
+            },
+            "StartApp_TimeoutS": {
+              "timeout_s": "300"
+            },
+            "StartApp_AutoRelaunch": "on"
+          }
+        },
+        {
+          "name": "PetitClaimMail",
+          "enabled": true,
+          "option": {
+            "Mail_DeleteRead": "off"
+          }
+        },
+        {
+          "name": "PetitClaimEvents",
+          "enabled": true,
+          "option": {
+            "Events_MaxRounds": {
+              "max_rounds": "6"
+            }
+          }
+        },
+        {
+          "name": "PetitClaimFootprints",
+          "enabled": true,
+          "option": {
+            "Footprints_MaxRounds": {
+              "max_rounds": "40"
+            }
+          }
+        },
+        {
+          "name": "PetitClaimEncyclopedia",
+          "enabled": true,
+          "option": {
+            "Encyclopedia_MaxRounds": {
+              "max_rounds": "30"
+            }
+          }
+        },
+        {
+          "name": "PetitClaimBazaarDaily",
+          "enabled": true,
+          "option": {
+            "BazaarDaily_MaxRounds": {
+              "max_rounds": "12"
+            }
+          }
+        },
+        {
+          "name": "PetitRedeemCodes",
+          "enabled": false,
+          "option": {
+            "Redeem_UseBuiltin": "on",
+            "Redeem_CustomCodes": {
+              "custom_codes": ""
+            }
+          }
+        },
+        {
+          "name": "PetitStopApp",
+          "enabled": false,
+          "option": {
+            "StopApp_Package": {
+              "package": "com.miHoYo.Planet"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "FixedFishing",
+      "label": "定点自动钓鱼",
+      "description": "面向水面手持鱼竿即可运行（默认 20 竿）：开启自动瞄准、ONNX 鱼影融合、零饥饿自动吃食、渔获 OCR 统计与红线温和脉冲。",
+      "controller": [
+        "petit_android"
+      ],
+      "task": [
+        {
+          "name": "PetitFixedFishing",
+          "enabled": true,
+          "option": {
+            "Fishing_MaxCasts": {
+              "max_casts": "20"
+            },
+            "Fishing_CastHoldMs": {
+              "cast_hold_ms": "350"
+            },
+            "Fishing_BiteTimeoutS": {
+              "bite_timeout_s": "18"
+            },
+            "Fishing_ReelTimeoutS": {
+              "reel_timeout_s": "45"
+            },
+            "Fishing_AutoAim": "on",
+            "Fishing_TargetQuality": "all",
+            "Fishing_UseOnnx": "on",
+            "Fishing_AutoEat": "on",
+            "Fishing_OcrCatchName": "on",
+            "Fishing_GentleRedline": "on"
+          }
+        },
+        {
+          "name": "PetitStopApp",
+          "enabled": false,
+          "option": {
+            "StopApp_Package": {
+              "package": "com.miHoYo.Planet"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "CoastalFishing",
+      "label": "海岸巡逻海钓",
+      "description": "站在海边沙滩启动（默认 20 条、15 分钟往返巡逻）：多光照水域分割融合 ONNX 鱼影检测，遇礁石或栈桥自动掉头。推荐使用 Shizuku 或 Root，无障碍模式下将自动降级为分段单指移动。",
+      "controller": [
+        "petit_android"
+      ],
+      "task": [
+        {
+          "name": "PetitCoastalFishing",
+          "enabled": true,
+          "option": {
+            "CoastalFish_MaxCatches": {
+              "max_catches": "20"
+            },
+            "CoastalFish_PatrolMinutes": {
+              "patrol_minutes": "15"
+            },
+            "CoastalFish_PatrolMode": "loop",
+            "CoastalFish_TargetQuality": "all",
+            "CoastalFish_AutoEat": "on",
+            "CoastalFish_OcrCatchName": "on",
+            "CoastalFish_GentleRedline": "on",
+            "CoastalFish_UseOnnx": "on"
+          }
+        },
+        {
+          "name": "PetitStopApp",
+          "enabled": false,
+          "option": {
+            "StopApp_Package": {
+              "package": "com.miHoYo.Planet"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "CoastalPickup",
+      "label": "定时自动赶海",
+      "description": "默认沿沙滩往返巡逻 5 分钟，仅拾取贝壳与珊瑚枝、屏蔽雪球并联动钳子赶海（默认 1 轮，可按需调大循环轮数与 30 分钟间隔）。推荐使用 Shizuku 或 Root，无障碍模式下将自动降级为分段单指移动。",
+      "controller": [
+        "petit_android"
+      ],
+      "task": [
+        {
+          "name": "PetitCoastalPickup",
+          "enabled": true,
+          "option": {
+            "CoastalPickup_FilterMode": "shell_coral",
+            "CoastalPickup_BlockSnowball": "on",
+            "CoastalPickup_PatrolMode": "loop",
+            "CoastalPickup_PatrolMinutes": {
+              "patrol_minutes": "5"
+            },
+            "CoastalPickup_IntervalMinutes": {
+              "interval_minutes": "30"
+            },
+            "CoastalPickup_MaxCycles": {
+              "max_cycles": "1"
+            },
+            "CoastalPickup_EnableTongs": "on",
+            "CoastalPickup_AutoEat": "on"
+          }
+        },
+        {
+          "name": "PetitStopApp",
+          "enabled": false,
+          "option": {
+            "StopApp_Package": {
+              "package": "com.miHoYo.Planet"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "ExplorationFull",
+      "label": "常驻探索全开",
+      "description": "开启节拍演奏、自动对话、零饥饿吃食、自动收线、自动拾取、自动跳跃、钳子赶海、自动捕虫与自动烹饪 9 项伴随辅助（默认屏蔽雪球、遇分支选项暂停）。",
+      "controller": [
+        "petit_android"
+      ],
+      "task": [
+        {
+          "name": "PetitExplorationAssist",
+          "enabled": true,
+          "option": {
+            "Explore_EnableRhythm": "on",
+            "Explore_EnableDialogue": "on",
+            "Explore_EnableAutoEat": "on",
+            "Explore_EnableAutoReel": "on",
+            "Explore_EnablePickup": "on",
+            "Explore_EnableAutoJump": "on",
+            "Explore_EnableTongs": "on",
+            "Explore_EnableBugCatch": "on",
+            "Explore_EnableCooking": "on",
+            "Explore_EnableFootprints": "off",
+            "Explore_EnableEncyclopedia": "off",
+            "Explore_BlockSnowball": "on",
+            "Explore_PickupWhitelist": {
+              "pickup_whitelist": ""
+            },
+            "Explore_PickupBlacklist": {
+              "pickup_blacklist": ""
+            },
+            "Explore_PauseOnChoice": "on",
+            "Explore_MaxMinutes": {
+              "max_minutes": "0"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

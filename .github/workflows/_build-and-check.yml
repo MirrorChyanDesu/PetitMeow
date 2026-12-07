@@ -1,0 +1,445 @@
+name: Reusable Build and Check
+
+on:
+  workflow_call:
+    inputs:
+      run_unit_tests:
+        description: 是否执行 Android JVM 单元测试 (:app:testDebugUnitTest)
+        type: boolean
+        default: true
+      build_apk:
+        description: 是否构建 Release APK 并校验 R8 保留类
+        type: boolean
+        default: true
+      build_resource_packs:
+        description: 是否同步打包独立资源包（完整版 + 精简版）
+        type: boolean
+        default: true
+      upload_artifacts:
+        description: 是否上传构建产物 Artifact
+        type: boolean
+        default: true
+      artifact_name:
+        description: Artifact 名称
+        type: string
+        default: petitmeow-build
+      artifact_retention_days:
+        description: Artifact 保留天数
+        type: number
+        default: 14
+      version_name:
+        description: 覆盖构建 versionName（不含前导 v；为空时按 git describe 自动推导）
+        type: string
+        default: ''
+      allow_ephemeral_signing:
+        description: 未配置 Keystore Secrets 时是否允许使用临时测试签名
+        type: boolean
+        default: true
+      maa_version:
+        description: MaaFramework Android 预编译版本 tag
+        type: string
+        default: v5.16.1
+      ndk_version:
+        description: Android NDK 版本（要求 NDK 29+ 以保证 16KB 页对齐）
+        type: string
+        default: '29.0.13599879'
+      release_abi:
+        description: 目标 ABI
+        type: string
+        default: arm64-v8a
+      checkout_ref:
+        description: 可选检出 ref/SHA（为空时使用触发事件的默认 ref）
+        type: string
+        default: ''
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        description: Release 签名 keystore 的 Base64 内容（可选）
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        description: Keystore 密码（可选）
+        required: false
+      ANDROID_KEY_ALIAS:
+        description: Key 别名（可选）
+        required: false
+      ANDROID_KEY_PASSWORD:
+        description: Key 密码（可选）
+        required: false
+    outputs:
+      signing_mode:
+        description: 实际签名模式（release / ephemeral / none）
+        value: ${{ jobs.android-build-and-test.outputs.signing_mode }}
+      apk_filename:
+        description: 生成的 APK 文件名
+        value: ${{ jobs.android-build-and-test.outputs.apk_filename }}
+      resolved_version:
+        description: 实际写入的 versionName
+        value: ${{ jobs.android-build-and-test.outputs.resolved_version }}
+      version_code:
+        description: 实际写入的 versionCode
+        value: ${{ jobs.android-build-and-test.outputs.version_code }}
+      manifest_version:
+        description: resource/manifest.json 中的资源包版本号
+        value: ${{ jobs.android-build-and-test.outputs.manifest_version }}
+
+permissions:
+  contents: read
+
+jobs:
+  static-and-cpp:
+    name: 静态校验与 C++20 Agent 单测
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.checkout_ref }}
+
+      - name: 配置 Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 安装 C++20 宿主机编译依赖
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build g++ zlib1g-dev
+
+      - name: 校验双语 i18n 与中文字面量白名单
+        run: python3 scripts/check_i18n_strings.py
+
+      - name: 运行 CI 版本与 MCP 代理辅助脚本单测
+        run: python3 -m unittest scripts/test_ci_preview_version.py scripts/mcp/test_petitmeow_mcp_proxy.py
+
+      - name: 校验文本文件 UTF-8 无 BOM
+        run: |
+          python3 - <<'PY'
+          import subprocess
+          from pathlib import Path
+
+          text_exts = {
+              '.kt', '.kts', '.java', '.cpp', '.hpp', '.h', '.c',
+              '.xml', '.json', '.md', '.ps1', '.py', '.yaml', '.yml',
+              '.toml', '.txt', '.gradle', '.properties',
+          }
+          tracked = subprocess.check_output(['git', 'ls-files'], text=True, encoding='utf-8').splitlines()
+          bad = []
+          for rel in tracked:
+              p = Path(rel)
+              if p.suffix.lower() not in text_exts or not p.is_file():
+                  continue
+              raw = p.read_bytes()
+              if raw.startswith(b'\xef\xbb\xbf'):
+                  bad.append(rel)
+          if bad:
+              raise SystemExit(f'检测到 UTF-8 BOM 文件：{bad}')
+          print(f'[OK] UTF-8 无 BOM 校验通过（已检查 {len(tracked)} 个已追踪文件）')
+          PY
+
+      - name: 校验资源包清单、外链白名单与三副本许可一致性
+        shell: pwsh
+        run: |
+          & ./scripts/build-resource-pack.ps1 -VerifyOnly
+          & ./scripts/build-resource-pack.ps1 -NoModels -VerifyOnly
+
+      - name: 编译 C++20 宿主机核心库并运行 ctest
+        shell: pwsh
+        run: |
+          & ./scripts/build-agent.ps1 -HostOnly
+
+  android-build-and-test:
+    name: Android Agent 交叉编译、单测与打包
+    needs: static-and-cpp
+    if: inputs.run_unit_tests || inputs.build_apk || inputs.build_resource_packs
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      signing_mode: ${{ steps.sign.outputs.signing_mode }}
+      apk_filename: ${{ steps.package.outputs.apk_filename }}
+      resolved_version: ${{ steps.meta.outputs.resolved_version }}
+      version_code: ${{ steps.meta.outputs.version_code }}
+      manifest_version: ${{ steps.meta.outputs.manifest_version }}
+    env:
+      PI_PROFILE: petitmeow.pi-profile.yaml
+      BUILD_NDK_VERSION: ${{ inputs.ndk_version }}
+    steps:
+      - name: 完整检出仓库（保留提交计数与 tag）
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.checkout_ref }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: 配置 JDK 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 配置 Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 安装 ninja 与 unzip
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build unzip
+
+      - name: 配置预装 Android SDK 与 sdkmanager
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          sdk_bin="${sdk_root}/cmdline-tools/latest/bin"
+          if [[ ! -x "${sdk_bin}/sdkmanager" ]]; then
+            echo "::error::未找到预装 sdkmanager: ${sdk_bin}/sdkmanager"
+            exit 1
+          fi
+          echo "ANDROID_HOME=${sdk_root}" >> "${GITHUB_ENV}"
+          echo "ANDROID_SDK_ROOT=${sdk_root}" >> "${GITHUB_ENV}"
+          echo "${sdk_bin}" >> "${GITHUB_PATH}"
+          echo "${sdk_root}/platform-tools" >> "${GITHUB_PATH}"
+          echo "[OK] ANDROID_HOME=${sdk_root} (sdkmanager $(${sdk_bin}/sdkmanager --version))"
+
+      - name: 缓存 Android NDK 与 CMake
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.ANDROID_HOME }}/ndk/${{ inputs.ndk_version }}
+            ${{ env.ANDROID_HOME }}/cmake/3.22.1
+          key: android-ndk-${{ runner.os }}-${{ inputs.ndk_version }}-cmake-3.22.1
+
+      - name: 安装 compileSdk 37、CMake 3.22.1 与 NDK 29
+        env:
+          NDK_VERSION: ${{ inputs.ndk_version }}
+        run: |
+          set -euo pipefail
+          set +o pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          set -o pipefail
+          sdkmanager --sdk_root="${ANDROID_HOME}" --install \
+            "platforms;android-37.0" \
+            "build-tools;36.1.0" \
+            "cmake;3.22.1" \
+            "ndk;${NDK_VERSION}"
+
+      - name: 缓存 MaaFramework Android 预编译包
+        uses: actions/cache@v4
+        with:
+          path: .maa-cache/MAA-android-*-${{ inputs.maa_version }}.zip
+          key: maafw-${{ inputs.maa_version }}-${{ inputs.release_abi }}
+
+      - name: 准备 MaaFramework Android 动态库
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MAA_VERSION: ${{ inputs.maa_version }}
+          RELEASE_ABI: ${{ inputs.release_abi }}
+        run: |
+          set -euo pipefail
+          python3 scripts/setup_maa_framework.py --tag "${MAA_VERSION}" --abi "${RELEASE_ABI}"
+
+      - name: 交叉编译 libpetit_agent.so 并校验 16KB 页对齐
+        shell: pwsh
+        env:
+          MAA_VERSION: ${{ inputs.maa_version }}
+          NDK_VERSION: ${{ inputs.ndk_version }}
+        run: |
+          $ndkDir = Join-Path $env:ANDROID_HOME "ndk" $env:NDK_VERSION
+          & ./scripts/build-agent.ps1 -AndroidOnly -MaaVersion $env:MAA_VERSION -NdkDir $ndkDir
+
+      - name: 配置 Gradle 与构建缓存
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: 解析版本元数据
+        id: meta
+        env:
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          from pathlib import Path
+
+          # Keep in sync with VERSION_CODE_OFFSET in GitVersion.kt and scripts/ci_preview_version.py
+          VERSION_CODE_OFFSET = 560
+          raw_count = int(subprocess.check_output(['git', 'rev-list', '--count', 'HEAD'], text=True).strip())
+          count = str(VERSION_CODE_OFFSET + raw_count)
+          manifest_ver = json.loads(Path('resource/manifest.json').read_text(encoding='utf-8'))['version'].strip()
+          pinned = os.environ.get('INPUT_VERSION_NAME', '').strip().lstrip('v')
+
+          if pinned:
+              resolved = pinned
+          else:
+              desc = subprocess.run(
+                  ['git', 'describe', '--tags', '--always'],
+                  capture_output=True, text=True
+              ).stdout.strip()
+              m = re.fullmatch(r'v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.]+))?(?:-(\d+)-g[0-9a-f]+)?', desc)
+              if not m:
+                  resolved = desc.lstrip('v') or '0.0.0-dev'
+              else:
+                  maj, minor, patch, pre, dist = m.groups()
+                  if not dist and not pre:
+                      resolved = f'{maj}.{minor}.{patch}'
+                  elif not dist:
+                      resolved = f'{maj}.{minor}.{patch}-{pre}'
+                  elif not pre:
+                      resolved = f'{maj}.{minor}.{int(patch) + 1}-alpha.{dist}'
+                  else:
+                      resolved = f'{maj}.{minor}.{patch}-{pre}.{dist}'
+
+          # 仅保留文件名安全字符
+          safe_ver = re.sub(r'[^0-9A-Za-z._+-]', '-', resolved)
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
+              f.write(f'version_code={count}\n')
+              f.write(f'manifest_version={manifest_ver}\n')
+              f.write(f'resolved_version={safe_ver}\n')
+          print(f'version_code={count} manifest_version={manifest_ver} resolved_version={safe_ver}')
+          PY
+
+      - name: 运行 Android JVM 单元测试
+        if: inputs.run_unit_tests
+        env:
+          RELEASE_ABI: ${{ inputs.release_abi }}
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew :app:testDebugUnitTest \
+            "-Pbuild.debugAbi=${RELEASE_ABI}" \
+            --stacktrace --console=plain
+
+      - name: 失败时上传 JUnit 测试报告
+        if: failure() && inputs.run_unit_tests
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact_name }}-junit-report
+          path: app/build/reports/tests/testDebugUnitTest/
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: 准备 Release 签名密钥
+        id: sign
+        if: inputs.build_apk
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          K_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          K_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ALLOW_EPHEMERAL: ${{ inputs.allow_ephemeral_signing }}
+        run: |
+          set -euo pipefail
+          ks_file="${RUNNER_TEMP}/petitmeow-release.jks"
+          rm -f "${ks_file}"
+          if [[ -n "${KS_B64}" ]]; then
+            if [[ -z "${KS_PASS}" || -z "${K_ALIAS}" || -z "${K_PASS}" ]]; then
+              echo "::error::已配置 ANDROID_KEYSTORE_BASE64，但缺少 ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD。"
+              exit 1
+            fi
+            printf '%s' "${KS_B64}" | tr -d '\r\n' | base64 --decode > "${ks_file}"
+            chmod 600 "${ks_file}"
+            echo "signing_mode=release" >> "${GITHUB_OUTPUT}"
+            echo "keystore_path=${ks_file}" >> "${GITHUB_OUTPUT}"
+            echo "[OK] 已加载仓库 Release Keystore Secrets"
+          elif [[ "${ALLOW_EPHEMERAL}" == "true" ]]; then
+            keytool -genkeypair -v \
+              -keystore "${ks_file}" \
+              -storetype PKCS12 \
+              -storepass android \
+              -alias petitmeow-preview \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=PetitMeow Preview, OU=CI, O=PetitMeow, L=Unknown, ST=Unknown, C=CN" >/dev/null 2>&1
+            chmod 600 "${ks_file}"
+            echo "signing_mode=ephemeral" >> "${GITHUB_OUTPUT}"
+            echo "keystore_path=${ks_file}" >> "${GITHUB_OUTPUT}"
+            echo "::notice::未配置 ANDROID_KEYSTORE_* Secrets，本次使用临时测试签名（跨签名升级需先卸载旧包）。"
+          else
+            echo "::error::正式发布要求配置 ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD Secrets。"
+            exit 1
+          fi
+
+      - name: 构建 Release APK 并校验 R8 保留类
+        if: inputs.build_apk
+        env:
+          SIGNING_MODE: ${{ steps.sign.outputs.signing_mode }}
+          KEYSTORE_PATH: ${{ steps.sign.outputs.keystore_path }}
+          SECRET_KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SECRET_K_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          SECRET_K_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
+          RELEASE_ABI: ${{ inputs.release_abi }}
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          if [[ "${SIGNING_MODE}" == "release" ]]; then
+            export KEYSTORE_PASSWORD="${SECRET_KS_PASS}"
+            export KEY_ALIAS="${SECRET_K_ALIAS}"
+            export KEY_PASSWORD="${SECRET_K_PASS}"
+          else
+            export KEYSTORE_PASSWORD="android"
+            export KEY_ALIAS="petitmeow-preview"
+            export KEY_PASSWORD="android"
+          fi
+          if [[ -n "${INPUT_VERSION_NAME}" ]]; then
+            export BUILD_VERSION_NAME="${INPUT_VERSION_NAME#v}"
+          fi
+          ./gradlew :app:assembleRelease :app:verifyReleaseR8Keeps \
+            "-Pbuild.releaseAbi=${RELEASE_ABI}" \
+            --stacktrace --console=plain
+
+      - name: 清理临时签名密钥
+        if: always() && inputs.build_apk
+        run: rm -f "${RUNNER_TEMP}/petitmeow-release.jks"
+
+      - name: 整理发布产物与校验和
+        id: package
+        if: inputs.build_apk || inputs.build_resource_packs
+        env:
+          BUILD_APK: ${{ inputs.build_apk }}
+          BUILD_PACKS: ${{ inputs.build_resource_packs }}
+          RESOLVED_VERSION: ${{ steps.meta.outputs.resolved_version }}
+          RELEASE_ABI: ${{ inputs.release_abi }}
+        run: |
+          set -euo pipefail
+          rm -rf ci-dist
+          mkdir -p ci-dist
+          apk_name=""
+
+          if [[ "${BUILD_APK}" == "true" ]]; then
+            src_apk=$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n 1)
+            if [[ -z "${src_apk}" || ! -f "${src_apk}" ]]; then
+              echo "::error::未在 app/build/outputs/apk/release 找到 APK 产物"
+              exit 1
+            fi
+            apk_name="PetitMeow-${RESOLVED_VERSION}-${RELEASE_ABI}.apk"
+            cp "${src_apk}" "ci-dist/${apk_name}"
+            (cd ci-dist && sha256sum "${apk_name}" > "${apk_name}.sha256")
+            apksigner_bin=$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f | sort -V | tail -n 1 || true)
+            if [[ -n "${apksigner_bin}" ]]; then
+              "${apksigner_bin}" verify --print-certs "ci-dist/${apk_name}"
+            fi
+          fi
+
+          if [[ "${BUILD_PACKS}" == "true" ]]; then
+            pwsh -NoProfile -File scripts/build-resource-pack.ps1 -OutDir ci-dist
+            pwsh -NoProfile -File scripts/build-resource-pack.ps1 -NoModels -OutDir ci-dist
+          fi
+
+          (
+            cd ci-dist
+            LC_ALL=C ls -1 *.apk *.zip 2>/dev/null | xargs -r sha256sum > SHA256SUMS.txt
+          )
+          echo "apk_filename=${apk_name}" >> "${GITHUB_OUTPUT}"
+          ls -lh ci-dist
+
+      - name: 上传构建产物 Artifact
+        if: inputs.upload_artifacts && (inputs.build_apk || inputs.build_resource_packs)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: ci-dist/
+          retention-days: ${{ inputs.artifact_retention_days }}
+          if-no-files-found: error

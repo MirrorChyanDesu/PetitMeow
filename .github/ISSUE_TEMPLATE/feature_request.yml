@@ -1,0 +1,60 @@
+name: "功能建议 / Feature Request"
+description: "提出新任务、识图/寻路增强、小地图交互或客户端体验改进 / Suggest a new task, vision/navigation upgrade, or UX improvement"
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎提出改进想法！请注意 PetitMeow 坚持 **纯视觉识别 + 外部模拟触控**、**默认零静默联网**、**零内存/封包修改** 的安全边界。
+
+        Feature ideas are welcome! PetitMeow strictly operates via **pure vision + external touch**, with **zero silent network calls** and **no memory/packet tampering**.
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: "建议分类 / Category"
+      options:
+        - "新自动化任务 / New Automation Task"
+        - "识图与检测模型 / Vision & Detection"
+        - "地图建图与寻路 / Island Mapping & Navigation"
+        - "实时小地图与编辑交互 / Live Minimap & Map Editor"
+        - "实机校准与资源包 / Calibration & Resource Packs"
+        - "客户端界面与体验 / Android App UI & UX"
+        - "本地 MCP / BYOK AI 能力 / Local MCP or BYOK AI"
+        - "性能、帧率与温控 / Performance, FPS & Thermals"
+        - "其他 / Other"
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: "使用场景与痛点 / Use Case & Problem"
+      description: "描述你在 Android 端游玩《星布谷地》时遇到的重复操作或痛点 / What repetitive workflow or limitation should this solve?"
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "期望方案与边界 / Proposed Solution & Constraints"
+      description: "说明期望的触发方式、任务选项、安全护栏，以及对后端（Shizuku/Root 虚拟屏 vs 无障碍单指前台）的预期 / Describe workflow, options, safety guards, and backend expectations"
+    validations:
+      required: true
+
+  - type: textarea
+    id: references
+    attributes:
+      label: "参考截图或补充说明（可选）/ References or Masked Screenshots (Optional)"
+      description: "如涉及新界面，建议附 1280×720 (16:9, UI缩进=0) 实机截图并**遮黑右下角 UID** / Attach UID-masked 1280×720 (16:9, UI inset=0) screenshots if applicable"
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: "确认事项 / Checklist"
+      options:
+        - label: "我已检索现有 Issue，未找到相同建议 / I searched existing issues for duplicates"
+          required: true
+        - label: "该建议仅依赖纯视觉识别与外部模拟触控，不涉及违规注入/付费/抽卡自动操作 / Pure vision + touch only; no injection or auto-spend/gacha"
+          required: true

@@ -1,0 +1,25 @@
+MaaFwApp License Notice (AGPL-3.0-only)
+=======================================
+
+Upstream Project : Aliothmoon/MaaFwApp
+Repository       : https://github.com/Aliothmoon/MaaFwApp
+License          : GNU Affero General Public License v3.0 only (AGPL-3.0-only)
+
+PetitMeow's Android host application is an independent open-source derivative
+based on Aliothmoon/MaaFwApp and is licensed under the same AGPL-3.0-only terms.
+PetitMeow is not affiliated with, endorsed by, or maintained by Aliothmoon.
+
+For the verbatim full text of GNU Affero General Public License Version 3
+(19 November 2007), please refer to the `LICENSE` file in the repository root
+(and at the root of each distributed PetitMeow resource archive).
+
+Modifications made in PetitMeow relative to upstream MaaFwApp include:
+- Independent branding and `applicationId` override (`io.github.huanxin886.petitmeow`).
+- Complete removal of Sentry / telemetry data collection and disabling default
+  silent startup update checks.
+- Addition of the third foreground-only Accessibility + MediaProjection backend
+  via `MaaCustomController`.
+- Three-layer resource management (`overrides/` preservation across reinstall and
+  manual offline `resource.zip` hot-import) and `bundleModels` build toggle.
+- Built-in on-device calibration overlay / frozen-canvas editor and battery
+  thermal guard.

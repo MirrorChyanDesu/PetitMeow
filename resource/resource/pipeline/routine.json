@@ -1,0 +1,68 @@
+{
+  "PetitClaimMail": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "PetitClaimMail",
+    "custom_action_param": {
+      "delete_read_mail": false
+    },
+    "timeout": 300000
+  },
+  "PetitClaimEvents": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "PetitClaimEvents",
+    "custom_action_param": {
+      "max_rounds": 6
+    },
+    "timeout": 600000
+  },
+  "PetitClaimFootprints": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "PetitClaimFootprints",
+    "custom_action_param": {
+      "max_rounds": 40
+    },
+    "timeout": 900000
+  },
+  "PetitClaimEncyclopedia": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "PetitClaimEncyclopedia",
+    "custom_action_param": {
+      "max_rounds": 30
+    },
+    "timeout": 900000
+  },
+  "PetitClaimBazaarDaily": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "PetitClaimBazaarDaily",
+    "custom_action_param": {
+      "max_rounds": 12
+    },
+    "timeout": 600000
+  },
+  "PetitRedeemCodes": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "PetitRedeemCodes",
+    "custom_action_param": {
+      "use_builtin": true,
+      "custom_codes": ""
+    },
+    "timeout": 900000
+  },
+  "PetitNpcChat": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "PetitNpcChat",
+    "custom_action_param": {
+      "target_name": "",
+      "rounds": 3,
+      "prefer_gold_choice": true
+    },
+    "timeout": 900000
+  }
+}

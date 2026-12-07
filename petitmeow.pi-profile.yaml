@@ -1,0 +1,54 @@
+# PetitMeow（星布喵）MAA Project Interface V2 打包配方
+# 相对路径均相对本文件所在目录（仓库根目录）
+# 可在 local.properties 中设置 pi.profile=petitmeow.pi-profile.yaml（或环境变量 PI_PROFILE）
+
+# PI 根目录：包含 interface.json、manifest.json 与 resource/ bundle 子目录
+assets: resource
+
+# 进包白名单：确保 interface.json、manifest.json、完整许可文件、图标、模板、模型、Pipeline 与默认锚点完整进包
+# overrides/ 不在仓库与白名单内，避免增量更新或重解覆盖用户实机校准数据
+include:
+  - interface.json
+  - manifest.json
+  - LICENSE
+  - THIRD_PARTY_NOTICES.md
+  - resource/**
+
+# 额外排除项；精简无模型包由 Gradle -PbundleModels=false 或 scripts/build-resource-pack.ps1 -NoModels 控制
+exclude: []
+
+# 自包含 C++20 Native Agent（按序对应 interface.json 的 agent[0]）
+agent:
+  sourceDir: agent-dist
+  abi: [arm64-v8a]
+  runtimes:
+    - location: nativeLibs
+      executable: libpetit_agent.so
+      name: petit-agent
+      env:
+        LD_LIBRARY_PATH: "{nativeLibs}"
+
+# 导出诊断日志时收集资源解包根下的 agent 日志（仅近 7 天）
+logs:
+  include:
+    - debug/**/*.log
+
+# 运行显示模式：支持前台模式与后台虚拟屏（720P / 1080P）
+display:
+  foreground: true
+  presets:
+    - label: 720P
+      width: 1280
+      height: 720
+      dpi: 240
+    - label: 1080P
+      width: 1920
+      height: 1080
+      dpi: 280
+
+# 应用身份：同时提供完整 applicationId（由二开 build-logic 优先采用）与回落 id
+app:
+  applicationId: io.github.huanxin886.petitmeow
+  id: petitmeow
+  label: PetitMeow
+  icon: resource/resource/icon.png

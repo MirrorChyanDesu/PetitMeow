@@ -1,0 +1,37 @@
+{
+  "PetitOcrRegion": {
+    "recognition": "OCR",
+    "expected": [
+      ".*"
+    ],
+    "roi": [
+      0,
+      0,
+      1280,
+      720
+    ],
+    "action": "DoNothing"
+  },
+  "PetitFishOnnxDetect": {
+    "recognition": "NeuralNetworkDetect",
+    "model": "fishing/fish_n_640.onnx",
+    "roi": [
+      32,
+      92,
+      1216,
+      493
+    ],
+    "labels": [
+      "fishA",
+      "yupiao",
+      "yupiao2"
+    ],
+    "expected": [
+      0
+    ],
+    "threshold": [
+      0.38
+    ],
+    "action": "DoNothing"
+  }
+}

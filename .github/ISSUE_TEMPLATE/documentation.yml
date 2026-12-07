@@ -1,0 +1,20 @@
+name: "文档改进与翻译 / Documentation & i18n"
+description: "反馈文档错误、失效链接、缺失说明或中英双语翻译问题 / Report doc errors, broken links, missing guides, or ZH/EN translation issues"
+title: "docs: "
+labels: ["documentation"]
+body:
+  - type: input
+    id: path
+    attributes:
+      label: "涉及文档或界面位置 / Document Path or UI Location"
+      placeholder: "e.g. docs/en/user/manual.md#quick-start or app/src/main/res/values-en/strings.xml"
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: "问题描述与修改建议 / Issue & Suggested Improvement"
+      description: "指出不准确/过时的描述、断链或更自然的译法 / Describe what is inaccurate, outdated, broken, or unclear"
+    validations:
+      required: true

@@ -1,0 +1,12 @@
+{
+  "PetitAutoDialogue": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "PetitAutoDialogue",
+    "custom_action_param": {
+      "pause_on_choice": true,
+      "tap_while_typing": true
+    },
+    "timeout": 3600000
+  }
+}

@@ -1,0 +1,47 @@
+name: PR Check (Approval Required)
+
+# 安全设计说明：
+# 1. 严格使用 pull_request（禁用 pull_request_target），最小只读权限 contents: read，绝不向 PR 传入签名 Secrets。
+# 2. 通过受保护 Environment `pr-approval`（配置 Required Reviewer = 仓库所有者）实现「所有 PR 必须批准后才运行检查」；
+#    建议同步在 GitHub Settings -> Actions -> General 将 Fork PR 审批策略设为 `all_external_contributors`（双保险）。
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  approval-gate:
+    name: 等待维护者批准 (pr-approval)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: pr-approval
+    env:
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      PR_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: 确认已获人工批准
+        run: |
+          echo "PR #${PR_NUMBER} (${PR_SHA}) 已通过 pr-approval 审批，开始执行静态校验、C++/JVM 单测与 APK 构建验证。"
+
+  checks:
+    name: PR 检查与试构建
+    needs: approval-gate
+    uses: ./.github/workflows/_build-and-check.yml
+    permissions:
+      contents: read
+    with:
+      run_unit_tests: true
+      build_apk: true
+      build_resource_packs: false
+      upload_artifacts: true
+      artifact_name: petitmeow-pr-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+      artifact_retention_days: 7
+      allow_ephemeral_signing: true
+    # 注意：故意不传 secrets: inherit，PR 试构建仅使用临时测试签名，无法访问任何仓库密钥。

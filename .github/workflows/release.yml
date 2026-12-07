@@ -1,0 +1,149 @@
+name: Tag Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+      - '!v*-preview.*'
+      - '!v*.preview.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 要发布的 SemVer Tag（例如 v0.2.3 或 v0.3.0-beta.1，留空则报错）
+        type: string
+        required: true
+      allow_ephemeral_signing:
+        description: 仅用于应急测试：未配置正式 Keystore Secrets 时允许临时签名
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: 校验发布 Tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version_name: ${{ steps.meta.outputs.version_name }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      head_sha: ${{ steps.meta.outputs.head_sha }}
+      head_short: ${{ steps.meta.outputs.head_short }}
+    steps:
+      - name: 检出目标提交
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+          fetch-depth: 1
+
+      - name: 解析 SemVer Tag
+        id: meta
+        env:
+          RAW_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          tag="${RAW_TAG}"
+          if [[ ! "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::非法发布 Tag：${tag}（要求 SemVer 2.0.0 格式，如 v0.2.3 或 v0.3.0-beta.1）"
+            exit 1
+          fi
+          version_name="${tag#v}"
+          is_pre="false"
+          if [[ "${version_name}" == *-* ]]; then
+            is_pre="true"
+          fi
+          head_sha=$(git rev-parse HEAD)
+          {
+            echo "tag=${tag}"
+            echo "version_name=${version_name}"
+            echo "is_prerelease=${is_pre}"
+            echo "head_sha=${head_sha}"
+            echo "head_short=${head_sha:0:7}"
+          } >> "${GITHUB_OUTPUT}"
+
+  build:
+    name: 构建发布版 APK 与资源包
+    needs: prepare
+    uses: ./.github/workflows/_build-and-check.yml
+    permissions:
+      contents: read
+    with:
+      run_unit_tests: true
+      build_apk: true
+      build_resource_packs: true
+      upload_artifacts: true
+      artifact_name: petitmeow-release-${{ needs.prepare.outputs.version_name }}
+      artifact_retention_days: 30
+      version_name: ${{ needs.prepare.outputs.version_name }}
+      checkout_ref: ${{ needs.prepare.outputs.head_sha }}
+      # 正式版默认强校验正式签名密钥，防止误发临时签名正式包
+      allow_ephemeral_signing: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_ephemeral_signing == true }}
+    secrets: inherit
+
+  publish:
+    name: 发布 GitHub Release
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: 下载构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: petitmeow-release-${{ needs.prepare.outputs.version_name }}
+          path: release-assets
+
+      - name: 创建 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          IS_PRE: ${{ needs.prepare.outputs.is_prerelease }}
+          HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
+          HEAD_SHORT: ${{ needs.prepare.outputs.head_short }}
+          VERSION_CODE: ${{ needs.build.outputs.version_code }}
+          APK_FILE: ${{ needs.build.outputs.apk_filename }}
+          MANIFEST_VER: ${{ needs.build.outputs.manifest_version }}
+          SIGNING_MODE: ${{ needs.build.outputs.signing_mode }}
+        run: |
+          set -euo pipefail
+          notes="${RUNNER_TEMP}/release-notes.md"
+          {
+            echo "## PetitMeow ${TAG}"
+            echo ""
+            echo "- **构建提交**：\`${HEAD_SHORT}\`（\`versionCode=${VERSION_CODE}\`）"
+            echo "- **签名模式**：\`${SIGNING_MODE}\`"
+            echo ""
+            echo "<!-- downloads:start -->"
+            echo "### 产物清单"
+            echo ""
+            echo "| 文件 | 说明 |"
+            echo "| :--- | :--- |"
+            echo "| \`${APK_FILE}\` | Android \`arm64-v8a\` 安装包（内置完整资源、模型与 \`libpetit_agent.so\`） |"
+            echo "| \`petitmeow-resource-v${MANIFEST_VER}.zip\` | 独立 PI V2 完整资源包 |"
+            echo "| \`petitmeow-resource-v${MANIFEST_VER}-lite.zip\` | 独立 PI V2 精简资源包（不含 ONNX 模型） |"
+            echo "| \`SHA256SUMS.txt\` | 全部产物 SHA-256 校验值 |"
+            echo ""
+            echo "<!-- downloads:end -->"
+            echo "<!-- petitmeow-commit: ${HEAD_SHA} -->"
+          } > "${notes}"
+
+          pre_flag=()
+          if [[ "${IS_PRE}" == "true" ]]; then
+            pre_flag+=(--prerelease)
+          fi
+
+          gh release create "${TAG}" \
+            --repo "${REPO}" \
+            --title "PetitMeow ${TAG}" \
+            --generate-notes \
+            --notes-file "${notes}" \
+            "${pre_flag[@]}" \
+            release-assets/*

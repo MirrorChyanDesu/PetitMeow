@@ -1,0 +1,56 @@
+name: "机型校准与模板补采 / Calibration & Template Sample"
+description: "反馈异形屏/挖孔/比例偏移，或分享脱敏后的原生手机模板触发样本 / Report aspect-ratio/inset offsets or submit UID-masked template samples"
+title: "calibration: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢协助完善 Android 多机型适配与原生 `1280×720` 模板！当前模板覆盖清单见 [手机端资源索引](https://github.com/huanxin886/PetitMeow/blob/main/docs/zh/dev/mobile-asset-and-nav-index.md)（[English](https://github.com/huanxin886/PetitMeow/blob/main/docs/en/dev/mobile-asset-and-nav-index.md)）。
+        > **重要 / Important**：上传任何游戏截图前，**必须涂黑右下角 UID 及角色/好友昵称**！
+
+  - type: input
+    id: device_resolution
+    attributes:
+      label: "设备型号、分辨率与屏幕比例 / Device, Resolution & Aspect Ratio"
+      placeholder: "e.g. 1280x720 (16:9 Virtual Display) or 2400x1080 (20:9 Foreground)"
+    validations:
+      required: true
+
+  - type: input
+    id: ui_inset
+    attributes:
+      label: "游戏内「UI缩进」与画质设置 / In-Game UI Inset & Graphics Settings"
+      placeholder: "e.g. UI缩进=0.0, 泛光=关, 中/高画质"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: sample_type
+    attributes:
+      label: "提交类型 / Submission Type"
+      options:
+        - "异形屏 / 平板 / 折叠屏锚点偏移（overrides/profiles/*.json）/ Anchor Profile Offset"
+        - "缺失原生模板样本（gift_badge / food_* / cook_* / continue_dots / rhythm/*）/ Missing Native Template Sample"
+        - "动态弹窗样本（月卡每日福利 / NPC 来电 / 06:00 跨日）/ Dynamic Overlay Sample"
+        - "其他识别误报或漏检样本 / False Positive or Miss Sample"
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: "校准 JSON / 偏移说明 / 脱敏截图 / Details, JSON Profile & Masked Screenshots"
+      description: "粘贴导出的 `overrides/profiles/<w>x<h>.json` 片段、涉及的槽位/模板名及已遮黑 UID 的截图 / Paste profile JSON, slot/template names, and UID-masked PNGs"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: "隐私与许可确认 / Privacy & License Confirmation"
+      options:
+        - label: "我已遮黑所有截图中的 UID、昵称、岛名与好友名称 / All UIDs, nicknames, and island/friend names are masked"
+          required: true
+        - label: "我同意将提供的坐标参数/脱敏特征用于 PetitMeow 开源改进（AGPL-3.0-only）/ I agree to share these non-personal calibration values under AGPL-3.0-only"
+          required: true

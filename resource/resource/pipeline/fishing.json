@@ -1,0 +1,78 @@
+{
+  "PetitFixedFishing": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "PetitFixedFishing",
+    "custom_action_param": {
+      "max_casts": 20,
+      "cast_hold_ms": 350,
+      "bite_timeout_s": 18,
+      "reel_timeout_s": 45,
+      "auto_aim": true,
+      "target_quality": "all",
+      "use_onnx": true,
+      "auto_eat": true,
+      "ocr_catch_name": true,
+      "gentle_redline": true
+    },
+    "timeout": 7200000
+  },
+  "PetitCoastalFishing": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "PetitCoastalFishing",
+    "custom_action_param": {
+      "max_catches": 20,
+      "patrol_minutes": 15,
+      "patrol_mode": "loop",
+      "target_quality": "all",
+      "auto_eat": true,
+      "ocr_catch_name": true,
+      "gentle_redline": true,
+      "use_onnx": true
+    },
+    "timeout": 14400000
+  },
+  "PetitRiverFishing": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "PetitRiverFishing",
+    "custom_action_param": {
+      "max_catches": 20,
+      "patrol_minutes": 15,
+      "patrol_mode": "loop",
+      "auto_eat": true,
+      "ocr_catch_name": true,
+      "gentle_redline": true,
+      "use_onnx": true
+    },
+    "timeout": 14400000
+  },
+  "PetitBazaarBridgeFishing": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "PetitBazaarBridgeFishing",
+    "custom_action_param": {
+      "max_catches": 20,
+      "patrol_minutes": 15,
+      "avoid_competition": true,
+      "auto_eat": true,
+      "ocr_catch_name": true,
+      "gentle_redline": true,
+      "use_onnx": true
+    },
+    "timeout": 14400000
+  },
+  "PetitAutoReel": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "PetitAutoReel",
+    "custom_action_param": {
+      "max_catches": 0,
+      "auto_eat": true,
+      "ocr_catch_name": true,
+      "gentle_redline": true
+    },
+    "timeout": 28800000
+  }
+}
