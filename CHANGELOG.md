@@ -29,6 +29,7 @@
 
 ### 📚 文档
 
+- (CI 持久化签名) 为 `huanxin886/PetitMeow` 启用持久化 Release Keystore（`ANDROID_KEYSTORE_*` Secrets，RSA-4096），`v0.2.3-preview.20261207.562` 之后的官方预览版与正式版共用同一证书支持直接覆盖升级，并在双语文档公示公钥证书 SHA-256 指纹与一次性迁移说明（`pr-check.yml` 保持零 Secrets）。
 - (v0.3 双语同步) 同步更新根目录 `README`、`CHANGELOG`、`BUILDING`、分类 `docs/{zh,en}/{user,dev}/`、`.github` 模板与 `ai/skills/petitmeow-setup/SKILL.md`，覆盖 M1–M3、28 任务 / 6 分组 / 6 预设 / 120 选项、MCP 51 工具、双模小地图、调试检视器与双重 opt-in 遥测说明。
 - (双语文档) 参考 `architect9331/MaaPetit` 的视觉排版与章节结构，全面重写并补齐中英双语根目录文档（`README`、`CHANGELOG`、`BUILDING`）及 `docs/` 专项手册。
 - (社区模板) 新增 `.github/ISSUE_TEMPLATE/`（Bug 反馈、功能建议、机型校准与模板补采、文档改进与 `config.yml`）与 `.github/PULL_REQUEST_TEMPLATE.md` 标准化中英双语预设模板。

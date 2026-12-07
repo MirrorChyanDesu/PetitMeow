@@ -46,8 +46,8 @@
 
 ### CI 预览版 APK 签名提示
 
-- 正式版（`release.yml`）强制使用仓库维护者的固定 Release Keystore 签名，支持直接覆盖安装。
-- 若 GitHub 仓库未配置 `ANDROID_KEYSTORE_*` Secrets，`ci.yml` 与 `nightly-preview.yml` 发布的预览版（`v*-preview.<YYYYMMDD>.<commitCount>`）会使用**临时测试签名**并在 Release Notes 中标注。跨签名升级时 Android 会拒绝覆盖安装，请先在 **校准模式** 中导出校准包备份（`.zip`），卸载旧包后再安装新包。
+- 正式版（`release.yml`）与官方 CI / 每日预览版（`ci.yml`、`nightly-preview.yml`，自 `v0.2.3-preview.20261207.562` 之后标注「正式 Release 签名」的构建）均使用 `huanxin886/PetitMeow` 持久化 Release Keystore 签名，**支持预览版与正式版之间直接覆盖升级**。官方签名公钥证书 SHA-256：`38:87:D9:63:02:D8:7B:F1:8D:48:71:39:CD:4B:4B:33:7B:51:86:01:41:D1:31:B1:65:AB:8F:AD:14:5D:46:67`（紧凑格式 `3887d96302d87bf18d487139cd4b4b337b51860141d131b165ab8fad145d4667`）。
+- 若你当前安装的是更早期的**临时测试签名**预览版（`≤ v0.2.3-preview.20261207.562`）、本地 `debug.keystore` 包、PR 试构建包（`pr-check.yml` 有意不传入任何 Secrets）或未配置 `ANDROID_KEYSTORE_*` 的 Fork 仓库产物，跨签名升级时 Android 会拒绝覆盖安装。请先在 **校准模式** 导出校准包 `.zip`、在 **岛屿地图编辑器** 导出地图覆写 `.zip` 备份，卸载旧包后再安装新包，后续即可持续覆盖升级。
 
 ---
 
@@ -347,7 +347,7 @@ Native Agent 与客户端按以下顺序解析图像模板、锚点配置、模�
 
 ### 4. 安装新的 CI 预览版 APK 提示「应用未安装 / 签名冲突」？
 
-未配置固定 Release 签名密钥的 CI / Nightly 预览版每次构建都会生成**临时测试签名**。请在 **实机校准模式** 先导出校准包 `.zip` 备份，卸载旧版 PetitMeow 后再安装新 APK，最后导入校准包即可恢复个人点位与模板。
+`huanxin886/PetitMeow` 现已配置持久化 Release Keystore，自 `v0.2.3-preview.20261207.562` 之后标注「正式 Release 签名」的预览版与正式版可直接覆盖升级。若遇签名冲突，通常是因为旧包为早期临时签名预览版（`≤ v0.2.3-preview.20261207.562`）、本地 `debug.keystore` 包、PR 试构建包或未配置密钥的 Fork 产物：请先在 **实机校准模式** 导出校准 `.zip` 并在 **岛屿地图编辑器** 导出地图 `.zip` 备份，卸载旧版 PetitMeow 后安装新 APK，再导入备份恢复（此后即可直接覆盖升级）。
 
 ### 5. 为什么游戏画面锁定在 30 FPS？会影响识别或节拍演奏吗？
 

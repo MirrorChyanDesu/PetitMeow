@@ -40,16 +40,33 @@
        -f approval_policy=all_external_contributors
      ```
 
-## 3. 配置 Release 签名 Secrets（可选，推荐）
+## 3. Release 签名 Secrets（已启用 / 自建配置参考）
 
-在 `Settings → Secrets and variables → Actions` 新增以下 4 个 Repository Secrets：
+> **当前状态**：`huanxin886/PetitMeow` **已配置**以下 4 项持久化 Repository Secrets；自 `v0.2.3-preview.20261207.562` 之后，`ci.yml`、`nightly-preview.yml` 与 `release.yml` 均默认以 `signing_mode=release` 产出同一签名的 APK（`pr-check.yml` 有意不继承 Secrets，始终使用临时签名）。
+
+### 官方签名公钥证书信息（可用于核验 APK 真实性）
+
+| 项目 | 值 |
+| :--- | :--- |
+| 证书主体 (DN) | `CN=PetitMeow, OU=Release, O=PetitMeow Open Source, C=CN` |
+| 密钥算法 / 有效期 | `RSA-4096`（`SHA256withRSA`），`2026-12-07` 至 `2054-04-24`（UTC，10,000 天） |
+| 证书 SHA-256 | `38:87:D9:63:02:D8:7B:F1:8D:48:71:39:CD:4B:4B:33:7B:51:86:01:41:D1:31:B1:65:AB:8F:AD:14:5D:46:67` |
+| 证书 SHA-256（紧凑） | `3887d96302d87bf18d487139cd4b4b337b51860141d131b165ab8fad145d4667` |
+| 证书 SHA-1 | `32:9B:2A:B7:29:CF:5E:DD:EC:A7:41:E2:A7:D9:5C:8A:CA:AF:D7:03` |
+
+可使用 Android SDK `apksigner verify --print-certs PetitMeow-<version>-arm64-v8a.apk` 核对 `Signer #1 certificate SHA-256 digest` 与上表紧凑值一致。私钥 `.jks` 与密码仅在维护者离线备份及 GitHub 加密 Secrets 中保存，**严禁提交至仓库**。
+
+### Fork 自建配置步骤
+
+在 `Settings → Secrets and variables → Actions`（或通过 `gh secret set` 从 stdin 写入）新增以下 4 个 Repository Secrets：
 
 | Secret 名称 | 说明 |
 | :--- | :--- |
-| `ANDROID_KEYSTORE_BASE64` | 签名 `.jks` / `.keystore` 文件的 Base64 编码（单行无换行） |
-| `ANDROID_KEYSTORE_PASSWORD` | Keystore 密码 |
-| `ANDROID_KEY_ALIAS` | Key 别名 |
+| `ANDROID_KEYSTORE_BASE64` | 签名 `.jks`（推荐 `PKCS12`）文件的 Base64 编码（单行无换行） |
+| `ANDROID_KEYSTORE_PASSWORD` | Keystore 密码（`PKCS12` 下与 Key 密码保持一致） |
+| `ANDROID_KEY_ALIAS` | Key 别名（官方示例：`petitmeow-release`） |
 | `ANDROID_KEY_PASSWORD` | Key 密码 |
 
-- **未配置时**：`ci.yml`、`pr-check.yml` 与 `nightly-preview.yml` 会自动使用 `keytool` 生成的**临时测试签名**并在 Release Notes 显著提示（跨签名覆盖安装前需先卸载旧包）；`release.yml` 正式发版则会**主动报错拦截**。
+- **已配置时**：`ci.yml`、`nightly-preview.yml` 与 `release.yml` 自动使用持久化证书签名（`signing_mode=release`），预览版与正式版可直接覆盖升级；从早期临时签名包（`≤ v0.2.3-preview.20261207.562`）迁移时需先备份校准 `.zip` 与地图 `.zip`，一次性卸载重装。
+- **未配置 / PR 试构建时**：`pr-check.yml` 故意不传入任何 Secrets，始终使用 `keytool` 临时测试签名；未配置 Secrets 的 Fork 仓库在 `ci.yml` 与 `nightly-preview.yml` 下也会自动回退为**临时测试签名**并在 Release Notes 显著提示；`release.yml` 正式发版则会**主动报错拦截**。
 - **应用内更新兼容**：预览版版本号 `v0.2.3-preview.<YYYYMMDD>.<commitCount>` 严格符合 SemVer 2.0.0，且 APK 命名为 `PetitMeow-<version>-arm64-v8a.apk`，与 `GitHubUpdate.kt` / `UpdateVersion.kt` 自动匹配（且 `<!-- downloads:start --> ... <!-- downloads:end -->` 下载表会在 App 更新弹窗内自动剥离）。首个正式 Tag 须 `>= v0.2.3`。

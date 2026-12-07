@@ -41,8 +41,8 @@ Powered by [MaaFramework](https://github.com/MaaXYZ/MaaFramework) & [MaaFwApp](h
   - 完整版：`petitmeow-resource-v0.2.0.zip`（含 `PP-OCRv6 small` 与可选 `fish_n_640.onnx`）
   - 精简版：`petitmeow-resource-v0.2.0-lite.zip`（排除 `.onnx` 模型，保留字典、模板与锚点）
 
-> [!WARNING]
-> **关于 CI 预览版临时签名**：未配置持久化 Release Keystore 的 CI 预览版会使用每次构建临时生成的测试证书签名。跨签名升级或切换正式版前**必须先卸载旧包**；卸载会清除应用私有外部目录，如需保留实机校准数据，请先在「实机校准模式」中离线导出 `.zip` 备份。
+> [!NOTE]
+> **APK 签名与覆盖升级**：`huanxin886/PetitMeow` 已配置持久化 Release Keystore（公钥证书 SHA-256：`38:87:D9:63:02:D8:7B:F1:8D:48:71:39:CD:4B:4B:33:7B:51:86:01:41:D1:31:B1:65:AB:8F:AD:14:5D:46:67`）。自 `v0.2.3-preview.20261207.562` 之后由官方 `ci.yml` / `nightly-preview.yml` / `release.yml` 构建并标注「正式 Release 签名」的预览版与正式版共用同一证书，**支持直接覆盖升级**。若从更早的临时签名预览版（`≤ v0.2.3-preview.20261207.562`）、本地 `debug.keystore` 包、PR 试构建包（零 Secrets）或未配置密钥的 Fork 迁移，请先在「实机校准模式」导出校准 `.zip`、在「岛屿地图编辑器」导出地图 `.zip` 备份，卸载旧包后再安装一次即可。
 
 **推荐显示基准**：虚拟屏或设备渲染采用 **720P（`1280×720`，16:9）**、游戏内 **`UI缩进 = 0`**、简体中文界面（`com.miHoYo.Planet`）。首次安装请先阅读[快速开始](docs/zh/user/manual.md#快速开始)完成后端授权与预设核对。
 

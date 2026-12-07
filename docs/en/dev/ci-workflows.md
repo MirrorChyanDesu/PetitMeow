@@ -40,16 +40,33 @@ To ensure **every PR (including external forks and repeat contributors) requires
        -f approval_policy=all_external_contributors
      ```
 
-## 3. Configure Release Signing Secrets (Optional, Recommended)
+## 3. Release Signing Secrets (Active / Self-Host Setup Reference)
 
-Add the following 4 repository secrets under `Settings → Secrets and variables → Actions`:
+> **Current status**: The 4 persistent repository secrets below are **already configured** on `huanxin886/PetitMeow`. After `v0.2.3-preview.20261207.562`, `ci.yml`, `nightly-preview.yml`, and `release.yml` default to `signing_mode=release` with the same certificate (`pr-check.yml` intentionally omits secrets and always stays ephemerally signed).
+
+### Official Public Signing Certificate (For APK Verification)
+
+| Field | Value |
+| :--- | :--- |
+| Subject DN | `CN=PetitMeow, OU=Release, O=PetitMeow Open Source, C=CN` |
+| Algorithm / Validity | `RSA-4096` (`SHA256withRSA`), `2026-12-07` through `2054-04-24` (UTC, 10,000 days) |
+| Cert SHA-256 | `38:87:D9:63:02:D8:7B:F1:8D:48:71:39:CD:4B:4B:33:7B:51:86:01:41:D1:31:B1:65:AB:8F:AD:14:5D:46:67` |
+| Cert SHA-256 (compact) | `3887d96302d87bf18d487139cd4b4b337b51860141d131b165ab8fad145d4667` |
+| Cert SHA-1 | `32:9B:2A:B7:29:CF:5E:DD:EC:A7:41:E2:A7:D9:5C:8A:CA:AF:D7:03` |
+
+Verify any downloaded APK with Android SDK `apksigner verify --print-certs PetitMeow-<version>-arm64-v8a.apk` and confirm `Signer #1 certificate SHA-256 digest` matches the compact digest above. The private `.jks` and passwords live strictly in the maintainer's offline backup and encrypted GitHub Actions secrets — **never commit them to Git**.
+
+### Self-Host Setup for Forks
+
+Add the following 4 repository secrets under `Settings → Secrets and variables → Actions` (or pipe via `gh secret set` stdin):
 
 | Secret Name | Description |
 | :--- | :--- |
-| `ANDROID_KEYSTORE_BASE64` | Single-line Base64-encoded `.jks` / `.keystore` signing file (no line breaks) |
-| `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
-| `ANDROID_KEY_ALIAS` | Key alias |
+| `ANDROID_KEYSTORE_BASE64` | Single-line Base64-encoded `.jks` (`PKCS12` recommended) file (no line breaks) |
+| `ANDROID_KEYSTORE_PASSWORD` | Keystore password (same as key password for `PKCS12`) |
+| `ANDROID_KEY_ALIAS` | Key alias (official repo example: `petitmeow-release`) |
 | `ANDROID_KEY_PASSWORD` | Key password |
 
-- **When unconfigured**: `ci.yml`, `pr-check.yml`, and `nightly-preview.yml` automatically generate an **ephemeral test keystore** via `keytool` and highlight this in the Release Notes (uninstall the old package before switching across different signatures). Stable builds in `release.yml` **fail fast and block release**.
+- **When configured**: `ci.yml`, `nightly-preview.yml`, and `release.yml` sign automatically with the persistent certificate (`signing_mode=release`), enabling direct in-place upgrades across previews and formal releases. Migrating from earlier ephemeral previews (`≤ v0.2.3-preview.20261207.562`) requires a one-time backup (calibration `.zip` + map `.zip`), uninstall, and reinstall.
+- **When unconfigured / PR trial builds**: `pr-check.yml` intentionally receives zero secrets and always uses an ephemeral `keytool` certificate. Unconfigured forks also fall back to an **ephemeral test keystore** on `ci.yml` and `nightly-preview.yml` (highlighted in the Release Notes), while stable builds in `release.yml` **fail fast and block release**.
 - **In-app updater compatibility**: Preview version strings (`v0.2.3-preview.<YYYYMMDD>.<commitCount>`) strictly follow SemVer 2.0.0, and APKs are named `PetitMeow-<version>-arm64-v8a.apk` to match `GitHubUpdate.kt` / `UpdateVersion.kt` automatically (the `<!-- downloads:start --> ... <!-- downloads:end -->` download table is stripped cleanly inside the in-app update dialog). The first stable tag must be `>= v0.2.3`.

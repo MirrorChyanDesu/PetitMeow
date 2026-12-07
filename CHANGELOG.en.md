@@ -29,6 +29,7 @@
 
 ### 📚 Documentation
 
+- (Persistent CI Signing) Enabled persistent Release Keystore signing (`ANDROID_KEYSTORE_*` secrets, RSA-4096) on `huanxin886/PetitMeow` so official previews and releases after `v0.2.3-preview.20261207.562` support direct in-place upgrades; published the public certificate SHA-256 fingerprint and one-time migration note in bilingual docs (`pr-check.yml` remains zero-secret).
 - (v0.3 Bilingual Sync) Synced root `README`, `CHANGELOG`, `BUILDING`, categorized `docs/{zh,en}/{user,dev}/`, `.github` templates, and `ai/skills/petitmeow-setup/SKILL.md` for M1–M3, 28 tasks / 6 groups / 6 presets / 120 options, 51 MCP tools, dual-mode minimap, debug screenshot inspector, and dual-opt-in telemetry.
 - (Bilingual Overhaul) Rewrote and completed full Chinese/English documentation modeled on `architect9331/MaaPetit`'s layout and style across root docs (`README`, `CHANGELOG`, `BUILDING`) and `docs/` topic guides.
 - (Issue & PR Templates) Added standardized bilingual GitHub Issue Forms under `.github/ISSUE_TEMPLATE/` (`bug_report.yml`, `feature_request.yml`, `calibration_feedback.yml`, `documentation.yml`, `config.yml`) and `.github/PULL_REQUEST_TEMPLATE.md`.

@@ -46,8 +46,8 @@ Welcome to PetitMeow! This is an offline, open-source Android automation client 
 
 ### APK Signature Notice for CI Previews
 
-- Official releases (`release.yml`) require the maintainer's persistent Release Keystore secrets and support direct in-place upgrades.
-- When `ANDROID_KEYSTORE_*` secrets are not configured, preview builds from `ci.yml` and `nightly-preview.yml` (`v*-preview.<YYYYMMDD>.<commitCount>`) are signed with an **ephemeral test key** (highlighted in the release notes). Android blocks cross-signature upgrades; export your calibration `.zip` backup in **Calibration Mode**, uninstall the previous APK, then install the new build.
+- Official releases (`release.yml`) and CI / nightly previews (`ci.yml`, `nightly-preview.yml`, builds after `v0.2.3-preview.20261207.562` labeled with official Release signing) all use `huanxin886/PetitMeow`'s persistent Release Keystore and **support direct in-place upgrades**. Official public certificate SHA-256: `38:87:D9:63:02:D8:7B:F1:8D:48:71:39:CD:4B:4B:33:7B:51:86:01:41:D1:31:B1:65:AB:8F:AD:14:5D:46:67` (compact: `3887d96302d87bf18d487139cd4b4b337b51860141d131b165ab8fad145d4667`).
+- If you are currently on an older **ephemeral test-signed** preview (`≤ v0.2.3-preview.20261207.562`), a local `debug.keystore` build, a PR trial APK (`pr-check.yml` intentionally receives zero secrets), or a fork without `ANDROID_KEYSTORE_*` secrets, Android blocks cross-signature upgrades. Export your calibration `.zip` backup in **Calibration Mode** and island map overrides `.zip` in the **Island Map Editor**, uninstall the old APK, and install the new Release-signed APK once; subsequent updates install in place.
 
 ---
 
@@ -347,7 +347,7 @@ Sideloaded APKs restrict Accessibility by default. Open Android **Settings → A
 
 ### 4. Upgrading to a newer CI preview fails with a signature conflict?
 
-CI and nightly preview APKs built without persistent Release Keystore secrets use **ephemeral test signatures**. Export your calibration `.zip` backup first, uninstall the old APK, install the new preview, and re-import your calibration archive.
+`huanxin886/PetitMeow` now uses a persistent Release Keystore, so official previews and releases after `v0.2.3-preview.20261207.562` labeled with official Release signing install directly in place. A signature conflict means the installed APK came from an older ephemeral preview (`≤ v0.2.3-preview.20261207.562`), a local `debug.keystore` build, a PR trial build, or an unconfigured fork: export your calibration `.zip` and island map `.zip` backups first, uninstall the old APK, install the new build, and re-import your backups (future updates will upgrade in place).
 
 ### 5. Why is the CN mobile client locked at 30 FPS?
 

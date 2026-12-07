@@ -173,7 +173,7 @@ pwsh -NoProfile -File scripts/build-agent.ps1 -HostOnly
 | `release.yml` | 推送正式 `v*` Tag / 手动 | 正式版或 `alpha`/`beta`/`rc` 发版；**正式版强制要求配置签名 Secrets** |
 
 - **版本基线与 `versionCode` 偏移**：仓库已整理为干净的单初始提交历史（保留完整 `AGPL-3.0-only` 上游署名与许可文件），通过 `VERSION_CODE_OFFSET = 560`（`build-logic/.../GitVersion.kt`、`scripts/ci_preview_version.py`、`.github/workflows/_build-and-check.yml` 三处同步）与 `MIN_BASE_VERSION = (0, 2, 3)` 保证 `versionCode` 与 `v0.2.3-preview.*` 严格单调递增（高于此前已发布的 `554`）；首个正式 Tag 须 `>= v0.2.3`。
-- **Release 签名 Secrets**：在仓库 `Settings → Secrets and variables → Actions` 配置 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。未配置时，`ci.yml` / `pr-check.yml` / `nightly-preview.yml` 会使用 `keytool` 生成的**临时测试签名**（跨签名升级需先卸载旧包），而 `release.yml` 会直接报错拦截。
+- **Release 签名 Secrets（已启用）**：`huanxin886/PetitMeow` 已在 `Settings → Secrets and variables → Actions` 配置 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` 四项持久化密钥，`ci.yml` / `nightly-preview.yml` / `release.yml` 共用同一 RSA-4096 证书（公钥 SHA-256 与核验命令见 [docs/zh/dev/ci-workflows.md](docs/zh/dev/ci-workflows.md)）。`pr-check.yml` 有意不继承 Secrets 仍使用临时签名；未配置密钥的 Fork 仓库在 `ci.yml` / `nightly-preview.yml` 下会自动回退为 `keytool` **临时测试签名**，而 `release.yml` 会直接报错拦截。
 - **发布产物命名**：`PetitMeow-<version>-arm64-v8a.apk`（不含前导 `v`）、对应 `.sha256`、`petitmeow-resource-v<manifest版本>.zip`、`petitmeow-resource-v<manifest版本>-lite.zip` 与 `SHA256SUMS.txt`。
 
 ## 运行时依赖、模型校验与许可同步

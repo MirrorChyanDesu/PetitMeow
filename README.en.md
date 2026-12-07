@@ -41,8 +41,8 @@ Go to [GitHub Releases](https://github.com/huanxin886/PetitMeow/releases) and do
   - Full pack: `petitmeow-resource-v0.2.0.zip` (includes `PP-OCRv6 small` and optional `fish_n_640.onnx`)
   - Lite pack: `petitmeow-resource-v0.2.0-lite.zip` (excludes `.onnx` models; keeps OCR dictionary, templates, and anchors)
 
-> [!WARNING]
-> **Ephemeral CI Preview Signing**: Preview APKs built without persistent `ANDROID_KEYSTORE_*` secrets are signed with a fresh ephemeral test certificate. **Uninstall the previous APK before switching signatures** (e.g., between preview runs or to a signed release). Uninstalling clears app-private external storage, so export your calibration `.zip` first if you want to keep custom anchors or templates.
+> [!NOTE]
+> **APK Signing & In-Place Upgrades**: `huanxin886/PetitMeow` uses a persistent Release Keystore (public cert SHA-256: `38:87:D9:63:02:D8:7B:F1:8D:48:71:39:CD:4B:4B:33:7B:51:86:01:41:D1:31:B1:65:AB:8F:AD:14:5D:46:67`). Official previews and releases built after `v0.2.3-preview.20261207.562` by `ci.yml`, `nightly-preview.yml`, and `release.yml` marked with official Release signing share the same certificate and **support direct in-place upgrades**. When migrating once from earlier ephemeral previews (`≤ v0.2.3-preview.20261207.562`), local `debug.keystore` builds, PR trial APKs (zero secrets), or unconfigured forks, export your calibration `.zip` and island map `.zip` backups first, uninstall the old APK, and install the Release-signed APK.
 
 **Recommended Baseline**: **720P (`1280×720`, 16:9)** virtual display or screen, in-game **`UI缩进 = 0` (UI Indent = 0)**, and Simplified Chinese game UI (`com.miHoYo.Planet`). See [Quick Start](docs/en/user/manual.md#quick-start) for backend authorization and initial preset checks.
 
