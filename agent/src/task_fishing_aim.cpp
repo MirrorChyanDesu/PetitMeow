@@ -431,6 +431,8 @@ PatrolFishingConfig PatrolFishingConfig::from_json(std::string_view json_text, d
     if (const auto* v = obj.find("ocr_catch_name"); v && v->is_bool()) cfg.ocr_catch_name = v->as_bool();
     if (const auto* v = obj.find("gentle_redline"); v && v->is_bool()) cfg.gentle_redline = v->as_bool();
     if (const auto* v = obj.find("use_onnx"); v && v->is_bool()) cfg.use_onnx = v->as_bool();
+    if (const auto* v = obj.find("use_cached_map"); v && v->is_bool()) cfg.use_cached_map = v->as_bool();
+    if (const auto* v = obj.find("island_id"); v && v->is_string()) cfg.island_id = v->as_string();
     return cfg;
 }
 

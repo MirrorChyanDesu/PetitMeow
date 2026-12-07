@@ -4,12 +4,17 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <fstream>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "petit/exploration_vision.hpp"
 #include "petit/json_lite.hpp"
+#include "petit/nav/nav_session.hpp"
+#include "petit/virtual_joystick.hpp"
 
 namespace petit {
 
@@ -664,6 +669,12 @@ YellowCatchTaskConfig YellowCatchTaskConfig::from_json(std::string_view json_tex
     if (const auto* v = o.find("max_minutes"); v && v->is_number()) {
         cfg.max_minutes = std::clamp(v->as_double(0.0), 0.0, 480.0);
     }
+    if (const auto* v = o.find("use_cached_map"); v && v->is_bool()) {
+        cfg.use_cached_map = v->as_bool();
+    }
+    if (const auto* v = o.find("island_id"); v && v->is_string()) {
+        cfg.island_id = v->as_string();
+    }
     return cfg;
 }
 
@@ -677,6 +688,38 @@ static ExplorationAssistResult run_yellow_single(TaskContext& ctx, const YellowC
     const std::string label = is_bug ? "自动捕虫" : "自动赶海钳";
     detail::emit_info(ctx, "开始" + label + "监听（目标=" +
                                (cfg.max_catches > 0 ? (std::to_string(cfg.max_catches) + " 次") : std::string("持续")) + "）");
+
+    // 仅 PetitAutoBugCatch 接入缓存地图安全巡逻；PetitAutoTongs 及无缓存/禁用时严格保持原位监听。
+    nav::NavSession nav;
+    std::optional<VirtualJoystick> joy;
+    std::vector<nav::TileCoord> waypoints;
+    std::size_t wp_idx = 0;
+    int wp_stall_steps = 0;
+    std::int64_t last_override_rev = 0;
+    if (is_bug) {
+        nav::NavSessionOptions opt{};
+        opt.use_cached_map = cfg.use_cached_map;
+        opt.island_id = cfg.island_id;
+        if (nav.try_attach(ctx, "bug_catch", opt)) {
+            joy.emplace(*ctx.touch, *ctx.mapper, *ctx.clock);
+            last_override_rev = nav.overrides().revision;
+            waypoints = nav.build_patrol_waypoints("bug_catch", /*stride_tiles=*/6, /*max_points=*/32);
+        }
+    }
+    struct BugNavExitGuard {
+        nav::NavSession& nav_ref;
+        std::optional<VirtualJoystick>& joy_ref;
+        ~BugNavExitGuard() noexcept {
+            if (joy_ref.has_value()) joy_ref->release_all();
+            if (nav_ref.active()) {
+                try {
+                    nav_ref.publish_state("idle", std::nullopt, {}, true);
+                } catch (...) {
+                }
+            }
+        }
+    } nav_exit_guard{nav, joy};
+
     const double deadline = (cfg.max_minutes > 0.0) ? (ctx.clock->now_s() + cfg.max_minutes * 60.0) : 1e18;
     double last_hit = -1e9;
     int ticks = 0;
@@ -686,6 +729,16 @@ static ExplorationAssistResult run_yellow_single(TaskContext& ctx, const YellowC
         const int caught = is_bug ? res.bugs_caught : res.tongs_caught;
         if (cfg.max_catches > 0 && caught >= cfg.max_catches) break;
 
+        if (nav.active()) {
+            nav.poll_overrides();
+            if (nav.overrides().revision != last_override_rev) {
+                last_override_rev = nav.overrides().revision;
+                waypoints = nav.build_patrol_waypoints("bug_catch", /*stride_tiles=*/6, /*max_points=*/32);
+                wp_idx = 0;
+                wp_stall_steps = 0;
+            }
+        }
+
         auto cap = ctx.frames->capture();
         if (!cap.ok()) { res.ok = false; res.message = "截屏失败: " + cap.error; break; }
         const ImageView fv = cap.value.view();
@@ -693,15 +746,20 @@ static ExplorationAssistResult run_yellow_single(TaskContext& ctx, const YellowC
         if (cfg.auto_eat && ctx.food) {
             const auto fst = ctx.food->inspect(fv, *ctx.mapper);
             if (fst.hunger_zero || fst.low_stamina_toast) {
+                if (joy.has_value()) joy->release_move();
                 if (run_auto_eat(ctx, AutoEatConfig{}, false).outcome == EatOutcome::AteRestored) {
                     ++res.eat_actions;
                 }
             }
         }
+
+        // 每拍先于位移执行黄标检测，命中后立即暂停巡逻并长按捕获，避免移动惊飞目标。
+        bool caught_this_tick = false;
         if ((now - last_hit) >= 0.75) {
             const auto hit = is_bug ? ctx.vision->yellow_catch.detect_bug(fv, *ctx.mapper)
                                     : ctx.vision->yellow_catch.detect_tongs(fv, *ctx.mapper);
             if (hit.has_value()) {
+                if (joy.has_value()) joy->release_move();
                 const Point act_pt = ctx.mapper->point("cast_button");
                 (void)detail::hold_click_action(ctx, act_pt, 0.42);
                 const int now_cnt = is_bug ? ++res.bugs_caught : ++res.tongs_caught;
@@ -709,6 +767,75 @@ static ExplorationAssistResult run_yellow_single(TaskContext& ctx, const YellowC
                                          std::to_string(hit->center.y) + "，累计 " +
                                          std::to_string(now_cnt) + "）");
                 last_hit = ctx.clock->now_s();
+                caught_this_tick = true;
+                if (nav.active()) {
+                    nav.notify_event_completed();
+                    nav.publish_state("bug_catch_hit", std::nullopt, {}, false);
+                }
+            }
+        }
+
+        if (!caught_this_tick && nav.active() && joy.has_value() && !ctx.should_stop()) {
+            if (!waypoints.empty()) {
+                if (wp_idx >= waypoints.size()) {
+                    wp_idx = 0;
+                    wp_stall_steps = 0;
+                }
+                const nav::Pose2D pose = nav.pose();
+                bool has_target = false;
+                for (std::size_t scanned = 0; scanned < waypoints.size(); ++scanned) {
+                    const nav::TileCoord& cand = waypoints[wp_idx];
+                    if (std::hypot(cand.center_x() - pose.x, cand.center_y() - pose.y) > 1.2) {
+                        has_target = true;
+                        break;
+                    }
+                    wp_idx = (wp_idx + 1u) % waypoints.size();
+                    wp_stall_steps = 0;
+                }
+                if (has_target) {
+                    const nav::TileCoord wp = waypoints[wp_idx];
+                    std::vector<nav::TileCoord> path = nav.plan_path_to(wp);
+                    if (path.empty()) {
+                        if (nav.maybe_reprobe(ctx, nav.is_stalled(), /*target_missing=*/true)) {
+                            path = nav.plan_path_to(wp);
+                        }
+                        if (path.empty()) {
+                            wp_idx = (wp_idx + 1u) % waypoints.size();
+                            wp_stall_steps = 0;
+                        }
+                    }
+                    if (!path.empty() && !ctx.should_stop()) {
+                        const nav::Pose2D pre_step = nav.pose();
+                        const double before_dist =
+                            std::hypot(wp.center_x() - pre_step.x, wp.center_y() - pre_step.y);
+                        Image cur_frame;
+                        // 每拍最多推进 1 个短步，保持捕虫黄标检测响应速度。
+                        const bool reached = nav.step_along_path(
+                            ctx, *joy, cap.value, cur_frame, path, /*max_steps=*/1, "bug_patrol");
+                        const nav::Pose2D after = nav.pose();
+                        const double after_dist =
+                            std::hypot(wp.center_x() - after.x, wp.center_y() - after.y);
+                        const double progress = before_dist - after_dist;
+                        if (reached || after_dist <= 1.2) {
+                            wp_idx = (wp_idx + 1u) % waypoints.size();
+                            wp_stall_steps = 0;
+                        } else if (nav.is_stalled() || progress < 0.15) {
+                            // 防止未建图动态障碍在纠偏冷却期内把巡逻钉死在单个路点。
+                            constexpr int kMaxWpStallSteps = 10;
+                            if (++wp_stall_steps >= kMaxWpStallSteps) {
+                                wp_idx = (wp_idx + 1u) % waypoints.size();
+                                wp_stall_steps = 0;
+                            }
+                        } else {
+                            wp_stall_steps = 0;
+                        }
+                        (void)nav.maybe_reprobe(ctx, nav.is_stalled(), /*target_missing=*/false);
+                    }
+                } else {
+                    nav.publish_state("bug_patrol", waypoints[wp_idx], {}, false);
+                }
+            } else {
+                nav.publish_state("bug_patrol", std::nullopt, {}, false);
             }
         }
         ctx.clock->sleep_s(0.10);

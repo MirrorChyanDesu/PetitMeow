@@ -4,11 +4,13 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "petit/json_lite.hpp"
+#include "petit/nav/nav_session.hpp"
 #include "petit/virtual_joystick.hpp"
 #include "petit/water_vision.hpp"
 
@@ -144,6 +146,9 @@ bool check_bag_full(TaskContext& ctx, const ImageView& fv) {
     return is_bag_full_texts(texts);
 }
 
+// 与 VirtualJoystick::push 无障碍单指短步 swipe(260ms) 对齐。
+constexpr double kAccessibilityPushDtS = 0.26;
+
 } // namespace
 
 // ---- PetitCoastalFishing（海岸巡逻海钓） ----
@@ -157,6 +162,13 @@ PatrolFishingResult run_coastal_fishing(TaskContext& ctx, const PatrolFishingCon
     }
 
     VirtualJoystick stick(*ctx.touch, *ctx.mapper, *ctx.clock);
+    nav::NavSession nav;
+    nav::NavSessionOptions nav_opt{};
+    nav_opt.use_cached_map = cfg.use_cached_map;
+    nav_opt.island_id = cfg.island_id;
+    (void)nav.try_attach(ctx, "coastal_fishing", nav_opt);
+    nav::NavIdleGuard nav_idle_guard{&nav};
+
     IlluminantCache illum(IlluminantCache::kDefaultRefreshIntervalS);
     const double start_t = ctx.clock->now_s();
     const double deadline = start_t + std::max(1.0, cfg.patrol_minutes * 60.0);
@@ -186,25 +198,91 @@ PatrolFishingResult run_coastal_fishing(TaskContext& ctx, const PatrolFishingCon
     double last_turn_t = -1e9;
     int short_turns = 0;
     Image prev_frame;
+    Image nav_prev_frame;
+    double nav_last_t = start_t;
+    bool nav_was_moving = false;
+    bool nav_was_pulse = false;
+    double nav_move_angle = -VirtualJoystick::kPi * 0.5;
+    double nav_move_mag = 0.0;
+    double nav_pending_cam_dx = 0.0;
+    int nav_recovery_stalls = 0;
+    double nav_recovery_cooldown_until = -1e9;
+    std::int64_t nav_recovery_rev = nav.active() ? nav.overrides().revision : 0;
+    bool prev_out_of_zone = false;
     std::optional<Point> exclude_xy;
+
+    auto flush_pending_yaw = [&]() {
+        if (nav.active() && nav_pending_cam_dx != 0.0) {
+            nav::record_cam_drag_yaw(nav, nav_pending_cam_dx);
+            nav_pending_cam_dx = 0.0;
+        }
+    };
+
+    auto reset_nav_track = [&]() {
+        flush_pending_yaw();
+        nav_prev_frame = {};
+        nav_was_moving = false;
+        nav_was_pulse = false;
+        nav_last_t = ctx.clock->now_s();
+    };
+
+    auto flush_pending_motion = [&]() {
+        if (!nav.active()) return;
+        if (nav_was_moving) {
+            const double dt_s = nav_was_pulse
+                                    ? kAccessibilityPushDtS
+                                    : std::clamp(ctx.clock->now_s() - nav_last_t, 0.0, 2.0);
+            if (dt_s > 0.0) {
+                const Image empty;
+                nav::MotionCommand cmd{};
+                cmd.dt_s = dt_s;
+                cmd.moving = true;
+                cmd.move_rel_deg = nav::stick_angle_to_rel_deg(nav_move_angle);
+                cmd.move_magnitude = nav_move_mag;
+                cmd.camera_dx_px = nav_pending_cam_dx;
+                nav_pending_cam_dx = 0.0;
+                (void)nav.record_motion(empty, empty, cmd);
+            }
+            nav_was_moving = false;
+            nav_was_pulse = false;
+        }
+        flush_pending_yaw();
+        nav_prev_frame = {};
+    };
 
     auto do_turn_around = [&]() {
         stick.release_move();
+        flush_pending_yaw();
         const double now = ctx.clock->now_s();
         if (now - last_turn_t < 11.0 && ++short_turns >= 2) {
             detail::emit_warn(ctx, "连续短距掉头，执行内陆乒乓脱困……");
             // 乒乓脱困：向内陆深度绕离。
             const double inland_angle = (side == OceanSide::Left) ? 0.0 : VirtualJoystick::kPi;
-            if (!ctx.should_stop()) (void)stick.step_move(VirtualJoystick::kPi * 0.5, 1.0, 0.95);
-            if (!ctx.should_stop()) (void)stick.step_move(inland_angle, 1.0, 0.55);
-            if (!ctx.should_stop()) (void)stick.drag_camera((side == OceanSide::Left) ? 260.0 : -260.0, 0.0, 4, 0.015, false);
-            if (!ctx.should_stop()) (void)stick.step_move(-VirtualJoystick::kPi * 0.5, 1.0, 1.1);
+            if (!ctx.should_stop()) {
+                (void)stick.step_move(VirtualJoystick::kPi * 0.5, 1.0, 0.95);
+                nav::record_kinematic_step(nav, VirtualJoystick::kPi * 0.5, 1.0, 0.95);
+            }
+            if (!ctx.should_stop()) {
+                (void)stick.step_move(inland_angle, 1.0, 0.55);
+                nav::record_kinematic_step(nav, inland_angle, 1.0, 0.55);
+            }
+            if (!ctx.should_stop()) {
+                const double yaw_dx = (side == OceanSide::Left) ? 260.0 : -260.0;
+                (void)stick.drag_camera(yaw_dx, 0.0, 4, 0.015, false);
+                nav::record_cam_drag_yaw(nav, yaw_dx);
+            }
+            if (!ctx.should_stop()) {
+                (void)stick.step_move(-VirtualJoystick::kPi * 0.5, 1.0, 1.1);
+                nav::record_kinematic_step(nav, -VirtualJoystick::kPi * 0.5, 1.0, 1.1);
+            }
             short_turns = 0;
         } else {
             (void)stick.step_move(VirtualJoystick::kPi * 0.5, 1.0, 0.85);
+            nav::record_kinematic_step(nav, VirtualJoystick::kPi * 0.5, 1.0, 0.85);
             const double turn_dir = (side == OceanSide::Left) ? -210.0 : 210.0;
             for (int step = 1; step <= 8 && !ctx.should_stop(); ++step) {
                 (void)stick.drag_camera(turn_dir, 0.0, 4, 0.015, false);
+                nav::record_cam_drag_yaw(nav, turn_dir);
                 ctx.clock->sleep_s(0.12);
                 if (step >= 4) {
                     if (auto c = ctx.frames->capture(); c.ok()) {
@@ -230,7 +308,10 @@ PatrolFishingResult run_coastal_fishing(TaskContext& ctx, const PatrolFishingCon
         stall_ticks = 0;
         bypass_stage = 0;
         boulder_streak = 0;
+        nav_recovery_stalls = 0;
+        nav_recovery_cooldown_until = -1e9;
         prev_ahead_x.reset();
+        if (nav.active()) reset_nav_track();
     };
 
     while (ctx.clock->now_s() < deadline && !ctx.should_stop()) {
@@ -248,6 +329,43 @@ PatrolFishingResult run_coastal_fishing(TaskContext& ctx, const PatrolFishingCon
         if (!cap.ok()) { res.ok = false; res.message = "截屏失败: " + cap.error; break; }
         const ImageView fv = cap.value.view();
         const double now = ctx.clock->now_s();
+        bool did_nav_recovery = false;
+        bool nav_did_discrete_step = false;
+        bool commanded_walk = false;
+        double walk_angle = -VirtualJoystick::kPi * 0.5;
+        double walk_mag = 0.0;
+        if (nav.active()) {
+            if (nav_was_moving) {
+                const double dt_s = nav_was_pulse
+                                        ? kAccessibilityPushDtS
+                                        : std::clamp(now - nav_last_t, 0.0, 2.0);
+                if (dt_s > 0.0) {
+                    nav::MotionCommand cmd{};
+                    cmd.dt_s = dt_s;
+                    cmd.moving = true;
+                    cmd.move_rel_deg = nav::stick_angle_to_rel_deg(nav_move_angle);
+                    cmd.move_magnitude = nav_move_mag;
+                    cmd.camera_dx_px = nav_pending_cam_dx;
+                    nav_pending_cam_dx = 0.0;
+                    (void)nav.record_motion(nav_prev_frame, cap.value, cmd);
+                } else {
+                    flush_pending_yaw();
+                    nav.poll_overrides();
+                }
+                nav_was_moving = false;
+                nav_was_pulse = false;
+            } else {
+                flush_pending_yaw();
+                nav.poll_overrides();
+            }
+            nav_prev_frame = {};
+            if (nav.overrides().revision != nav_recovery_rev) {
+                nav_recovery_rev = nav.overrides().revision;
+                nav_recovery_cooldown_until = -1e9;
+                nav_recovery_stalls = 0;
+            }
+            nav_last_t = now;
+        }
         if (detail::dismiss_incoming_call_if_present(ctx, fv, last_call_check_t, 1.5) && !stick.is_multitouch()) {
             stick.release_move();
         }
@@ -282,14 +400,51 @@ PatrolFishingResult run_coastal_fishing(TaskContext& ctx, const PatrolFishingCon
         }
         const auto coast = analyze_coastline(ocean.mask_small.view(), side, cfg.offset_px_720);
 
+        // 0. 地图缓存区域约束检查：漂移出允许区时先 A* 回归最近允许岸边格，不在禁区抛竿。
+        bool out_of_zone = false;
+        if (nav.active()) {
+            const nav::Pose2D pose = nav.pose();
+            out_of_zone = nav.has_zone_constraints("coastal_fishing") &&
+                          !nav.is_point_allowed(static_cast<float>(pose.x), static_cast<float>(pose.y), "coastal_fishing");
+            if (out_of_zone && !prev_out_of_zone) {
+                nav_recovery_cooldown_until = -1e9;
+                nav_recovery_stalls = 0;
+            }
+            prev_out_of_zone = out_of_zone;
+            if (out_of_zone && now >= nav_recovery_cooldown_until) {
+                did_nav_recovery = true;
+                bool arrived = false;
+                if (nav::try_nav_shore_recovery(ctx, stick, nav, cap.value, nav_prev_frame, "coastal_fishing",
+                                                nav.is_stalled(), lost_coast_streak >= 6,
+                                                /*out_of_zone_only=*/(lost_coast_streak < 6 && bypass_stage == 0),
+                                                nav_recovery_stalls, arrived)) {
+                    if (arrived) {
+                        lost_coast_streak = 0;
+                        bypass_stage = 0;
+                        stall_ticks = 0;
+                        glide_until = -1e9;
+                    }
+                    prev_frame = {};
+                    nav_was_moving = false;
+                    nav_last_t = ctx.clock->now_s();
+                    continue;
+                }
+                const nav::Pose2D post_p = nav.pose();
+                out_of_zone = nav.has_zone_constraints("coastal_fishing") &&
+                              !nav.is_point_allowed(static_cast<float>(post_p.x), static_cast<float>(post_p.y), "coastal_fishing");
+                if (out_of_zone) nav_recovery_cooldown_until = now + 1.0;
+            }
+        }
+
         // 1. 鱼影检测（多光照双掩膜 + ONNX 融合 + 品质筛选）。
-        if (ocean.ocean_ratio >= 0.04) {
+        if (!out_of_zone && ocean.ocean_ratio >= 0.04) {
             const auto fishes = detect_fish_shadows(fv, *ctx.mapper, &ocean, ctx.nn_detect,
                                                     ctx.fish_detector, cfg.use_onnx,
                                                     exclude_xy, cfg.target_quality);
             if (!fishes.empty()) {
                 res.fish_sighted += static_cast<int>(fishes.size());
                 stick.release_move();
+                if (nav.active()) nav.publish_state("fishing", std::nullopt, {}, false);
                 const FishShadow& target = fishes.front();
                 detail::emit_info(ctx, "发现 " + std::to_string(fishes.size()) + " 条海鱼影，停步瞄准 (" +
                                            std::to_string(target.cx) + "," + std::to_string(target.cy) + ")……");
@@ -304,6 +459,7 @@ PatrolFishingResult run_coastal_fishing(TaskContext& ctx, const PatrolFishingCon
                         exclude_xy = Point{target.cx, target.cy};
                     } else {
                         exclude_xy.reset();
+                        if (nav.active()) nav.notify_event_completed();
                     }
                 } else if (!ctx.should_stop()) {
                     detail::emit_warn(ctx, "瞄准未命中鱼影，已取消蓄力并跳过该点");
@@ -311,6 +467,7 @@ PatrolFishingResult run_coastal_fishing(TaskContext& ctx, const PatrolFishingCon
                 }
                 last_hb_t = ctx.clock->now_s();
                 prev_frame = {};
+                if (nav.active()) reset_nav_track();
                 continue;
             }
         }
@@ -332,12 +489,13 @@ PatrolFishingResult run_coastal_fishing(TaskContext& ctx, const PatrolFishingCon
             boulder_streak = 0;
         }
 
-        // 4. 过桥盲走 & 丢海掉头。
+        // 4. 过桥盲走 & 丢海掉头（有地图缓存时 >=6 拍或进入绕障阶段优先温和 A* 回岸）。
         const auto glide = evaluate_bridge_glide(coast, prev_ahead_x);
         if (glide.abort_water_ahead) {
             glide_until = -1e9;
             const double away = (side == OceanSide::Left) ? 185.0 : -185.0;
             (void)stick.drag_camera(away, 0.0, 3, 0.015);
+            if (nav.active()) nav_pending_cam_dx += away;
             if (now - last_water_log_t >= 5.0) {
                 last_water_log_t = now;
                 detail::emit_info(ctx, "前方涉水风险，自动向内陆修正航向");
@@ -345,6 +503,27 @@ PatrolFishingResult run_coastal_fishing(TaskContext& ctx, const PatrolFishingCon
         } else if (glide.should_glide) {
             ++lost_coast_streak;
             if (glide_until < now) glide_until = now + 3.0;
+            if (nav.active() && !did_nav_recovery && lost_coast_streak >= 6 && now >= nav_recovery_cooldown_until) {
+                did_nav_recovery = true;
+                flush_pending_yaw();
+                bool arrived = false;
+                if (nav::try_nav_shore_recovery(ctx, stick, nav, cap.value, nav_prev_frame, "coastal_fishing",
+                                                nav.is_stalled(), /*target_missing=*/true,
+                                                /*out_of_zone_only=*/false, nav_recovery_stalls, arrived)) {
+                    if (arrived) {
+                        lost_coast_streak = 0;
+                        bypass_stage = 0;
+                        stall_ticks = 0;
+                        glide_until = -1e9;
+                    }
+                    prev_frame = {};
+                    nav_was_moving = false;
+                    nav_was_pulse = false;
+                    nav_last_t = ctx.clock->now_s();
+                    continue;
+                }
+                nav_recovery_cooldown_until = now + 1.0;
+            }
             if (lost_coast_streak >= 14) {
                 if (one_way) { res.message = "单程海岸线结束"; break; }
                 do_turn_around();
@@ -355,30 +534,69 @@ PatrolFishingResult run_coastal_fishing(TaskContext& ctx, const PatrolFishingCon
             lost_coast_streak = 0;
             glide_until = -1e9;
             prev_ahead_x = coast.ahead_edge_x_720;
+            if (bypass_stage == 0 && !out_of_zone) {
+                nav_recovery_stalls = 0;
+                nav_recovery_cooldown_until = -1e9;
+            }
         }
 
-        // 5. Pure-pursuit 循迹转向。
+        if (nav.active() && !did_nav_recovery && bypass_stage >= 1 && now >= nav_recovery_cooldown_until) {
+            did_nav_recovery = true;
+            flush_pending_yaw();
+            bool arrived = false;
+            if (nav::try_nav_shore_recovery(ctx, stick, nav, cap.value, nav_prev_frame, "coastal_fishing",
+                                            nav.is_stalled(), lost_coast_streak >= 6,
+                                            /*out_of_zone_only=*/false, nav_recovery_stalls, arrived)) {
+                if (arrived) {
+                    bypass_stage = 0;
+                    stall_ticks = 0;
+                    lost_coast_streak = 0;
+                    glide_until = -1e9;
+                }
+                prev_frame = {};
+                nav_was_moving = false;
+                nav_was_pulse = false;
+                nav_last_t = ctx.clock->now_s();
+                continue;
+            }
+            nav_recovery_cooldown_until = now + 1.0;
+        }
+
+        if (nav.active()) nav.publish_state("patrol_coast", std::nullopt, {}, false);
+
+        // 5. Pure-pursuit 循迹转向（同拍行走+转向时将 dx 累计至下拍 record_motion 与 VO 融合，避免偏航重复计入）。
         if (now >= glide_until && coast.steer_err_x_720.has_value()) {
             const double err = *coast.steer_err_x_720;
             if (std::abs(err) > 215.0) {
                 stick.release_move();
+                commanded_walk = false;
                 const double dx = std::clamp(err * 0.40, -260.0, 260.0);
                 (void)stick.drag_camera(dx, 0.0, 4, 0.015, false);
+                if (nav.active()) nav_pending_cam_dx += dx;
                 last_steer_dx = dx;
             } else {
-                (void)stick.walk_forward(1.0);
+                if (stick.walk_forward(1.0)) {
+                    commanded_walk = true;
+                    walk_angle = -VirtualJoystick::kPi * 0.5;
+                    walk_mag = 1.0;
+                }
                 if (std::abs(err) > 38.0) {
                     const bool reversed = (err * last_steer_dx < 0.0 && std::abs(last_steer_dx) < 180.0);
                     const double gain = reversed ? 0.20 : 0.28;
                     const double dx = std::clamp(err * gain, -145.0, 145.0);
                     if (std::abs(dx) >= 12.0) {
                         (void)stick.drag_camera(dx, 0.0, 3, 0.014, true);
+                        if (nav.active()) nav_pending_cam_dx += dx;
                         last_steer_dx = dx;
                     }
                 }
             }
         } else {
-            (void)stick.walk_forward(1.0);
+            if (stick.walk_forward(1.0)) {
+                commanded_walk = true;
+                walk_angle = -VirtualJoystick::kPi * 0.5;
+                walk_mag = 1.0;
+            }
         }
 
         // 6. 背海陆地帧差卡死检测 + 两阶绕障。
@@ -387,25 +605,41 @@ PatrolFishingResult run_coastal_fishing(TaskContext& ctx, const PatrolFishingCon
             const double thr = coast.has_ahead_coast ? 1.8 : 2.8;
             if (mot < thr) {
                 if (++stall_ticks >= 5) {
+                    if (nav.active()) {
+                        flush_pending_yaw();
+                        if (!stick.is_multitouch() && commanded_walk) {
+                            nav::record_kinematic_step(nav, walk_angle, walk_mag, kAccessibilityPushDtS);
+                        }
+                    }
+                    commanded_walk = false;
                     const double inland_angle = (side == OceanSide::Left) ? 0.0 : VirtualJoystick::kPi;
                     if (bypass_stage == 0) {
                         detail::emit_info(ctx, "检测到卡顿阻挡，执行一阶内陆绕障");
                         (void)stick.step_move(VirtualJoystick::kPi * 0.5, 1.0, 0.42);
+                        nav::record_kinematic_step(nav, VirtualJoystick::kPi * 0.5, 1.0, 0.42);
                         (void)stick.step_move(inland_angle, 1.0, 1.30);
+                        nav::record_kinematic_step(nav, inland_angle, 1.0, 1.30);
                         glide_until = ctx.clock->now_s() + 2.4;
                         ++bypass_stage;
                         ++res.obstacle_bypasses;
+                        nav_recovery_cooldown_until = -1e9;
+                        nav_did_discrete_step = true;
                     } else if (bypass_stage == 1) {
                         detail::emit_warn(ctx, "一阶绕障未脱困，执行二阶深度绕障");
                         (void)stick.step_move(VirtualJoystick::kPi * 0.5, 1.0, 0.55);
+                        nav::record_kinematic_step(nav, VirtualJoystick::kPi * 0.5, 1.0, 0.55);
                         (void)stick.step_move(inland_angle, 1.0, 2.10);
+                        nav::record_kinematic_step(nav, inland_angle, 1.0, 2.10);
                         glide_until = ctx.clock->now_s() + 3.6;
                         ++bypass_stage;
                         ++res.obstacle_bypasses;
+                        nav_recovery_cooldown_until = -1e9;
+                        nav_did_discrete_step = true;
                     } else {
                         if (one_way) { res.message = "单程两阶绕障失败结束"; break; }
                         detail::emit_warn(ctx, "两阶绕障失败，掉头换向继续巡海");
                         do_turn_around();
+                        nav_did_discrete_step = true;
                     }
                     stall_ticks = 0;
                 }
@@ -420,9 +654,24 @@ PatrolFishingResult run_coastal_fishing(TaskContext& ctx, const PatrolFishingCon
             last_motion_t = now;
         }
 
+        if (nav.active()) {
+            const bool moving_now = stick.is_multitouch() ? stick.is_moving() : commanded_walk;
+            if (nav_did_discrete_step || !moving_now) {
+                reset_nav_track();
+            } else {
+                nav_was_moving = true;
+                nav_was_pulse = !stick.is_multitouch();
+                nav_move_angle = stick.is_multitouch() ? stick.current_angle_rad() : walk_angle;
+                nav_move_mag = stick.is_multitouch() ? stick.current_magnitude() : walk_mag;
+                nav_prev_frame = std::move(cap.value);
+                nav_last_t = ctx.clock->now_s();
+            }
+        }
+
         ctx.clock->sleep_s(0.12);
     }
 
+    flush_pending_motion();
     stick.release_all();
     res.summary = format_harvest_summary(res.harvest_counts, res.total_catches);
     if (ctx.should_stop()) {

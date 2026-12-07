@@ -10,6 +10,10 @@
 
 namespace petit {
 
+namespace nav {
+class NavSession;
+} // namespace nav
+
 // ---- 1. PetitStartGame（完整进服状态机：连续 2 帧主世界 HUD 才返回成功） ----
 struct StartGameConfig {
     std::string package = "com.miHoYo.Planet";
@@ -124,6 +128,8 @@ struct NpcChatConfig {
     std::string nav_mode = "auto"; // "auto" | "nearby_only"
     double nav_timeout_s = 65.0;
     double round_timeout_s = 90.0;
+    bool use_cached_map = true;
+    std::string island_id;
 
     static NpcChatConfig from_json(std::string_view json_text);
 };
@@ -166,6 +172,8 @@ struct PatrolFishingConfig {
     double bite_timeout_s = 18.0;
     double reel_timeout_s = 45.0;
     double offset_px_720 = 165.0;
+    bool use_cached_map = true;
+    std::string island_id;
 
     static PatrolFishingConfig from_json(std::string_view json_text, double default_offset = 165.0);
 };
@@ -200,6 +208,8 @@ struct CoastalPickupConfig {
     bool enable_tongs = true;
     bool auto_eat = true;
     double beach_offset_px_720 = 225.0;
+    bool use_cached_map = true;
+    std::string island_id;
 
     static CoastalPickupConfig from_json(std::string_view json_text);
 };
@@ -239,6 +249,9 @@ struct AutoNavigateResult {
 };
 
 AutoNavigateResult run_auto_navigate(TaskContext& ctx, const AutoNavigateConfig& cfg);
+AutoNavigateResult run_auto_navigate_with_nav(TaskContext& ctx,
+                                              const AutoNavigateConfig& cfg,
+                                              nav::NavSession* nav_session);
 
 // ---- 5. 常驻探索辅助 / 烹饪 / 拾取 / 捕虫 / 钳子 / 节拍演奏 / UI 诊断 ----
 struct ExplorationAssistConfig {
@@ -319,6 +332,8 @@ struct YellowCatchTaskConfig {
     bool auto_eat = true;
     double max_minutes = 0.0;
     int max_ticks = 0;
+    bool use_cached_map = true;
+    std::string island_id;
 
     static YellowCatchTaskConfig from_json(std::string_view json_text);
 };

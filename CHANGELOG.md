@@ -21,6 +21,7 @@
 
 ### 🚀 优化
 
+- (既有任务导航统一迁移 · M4) 抽出共享 `petit::nav::NavSession`（`nav_session.{hpp,cpp}`，消除 `task_nav_actions.cpp` 305 行重复实现与巡逻重复辅助函数，含停止窗口 RAII 关图与零标定 `0.25°/px` 回退），将 `PetitCoastalFishing`、`PetitCoastalPickup`、`PetitAutoBugCatch`、`PetitNpcChat` 及 `run_auto_navigate_with_nav` 统一接入 `IslandPanoramaCache`、`PoseEstimator2D`、`include_zones`/`exclude_zones` 热重载与 `<=12 Hz` 实时 `minimap_state.json`（兼容 `BackendMode::Accessibility` 单指 260ms 步进、消除同行走同转镜头 `yaw` 重复累计、无缓存 100% 静默回退旧逻辑；`NpcChat`/`AutoNavigate` 原始目标名与自由输入 OCR 文本全量脱敏，改用 FNV-1a 进程内锚点键）。
 - (视觉热路径 · M1) `image_match.cpp` 升级为精确整数 SAT + 零漂移方差 + ARMv8-A NEON + `2×` 金字塔；`ThermalPolicy` 提升至 `WaitBite=18 FPS`（降频 `9`）/ `Reel=26 FPS`（降频 `13`）；`WaitBite` 引入 `<2,000 px` 守门员快筛（宿主机 `0.0039 ms/frame`）+ 周期性安全精检；`Reel` 引入 `±96×±64` 动态追踪窗；`fish_n_640.onnx` 新增 HUD 摇杆/按键预遮罩与 `InferenceEp`（`auto/cpu/ncnn`）。
 
 ### 🐛 Bug 修复

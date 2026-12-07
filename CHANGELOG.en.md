@@ -21,6 +21,7 @@
 
 ### 🚀 Improvements
 
+- (Unified Task Nav Migration · M4) Extracted shared `petit::nav::NavSession` (`nav_session.{hpp,cpp}`, deduplicating 305 lines from `task_nav_actions.cpp` and patrol helpers, with stop-window RAII map close and `0.25°/px` zero-calibration fallback) and migrated `PetitCoastalFishing`, `PetitCoastalPickup`, `PetitAutoBugCatch`, `PetitNpcChat`, and `run_auto_navigate_with_nav` onto `IslandPanoramaCache`, `PoseEstimator2D`, live `include_zones`/`exclude_zones` hot-reload, and `<=12 Hz` `minimap_state.json` (handles `BackendMode::Accessibility` 260ms single-finger steps, prevents same-tick steer+walk yaw double-counting, and silently falls back when uncached; redacts raw target names & free-input OCR text via in-memory FNV-1a anchor keys).
 - (Vision Hot Path · M1) Upgraded `image_match.cpp` with exact integer SAT, zero-drift variance, ARMv8-A NEON, and `2×` pyramid; raised `ThermalPolicy` rates to `WaitBite=18 FPS` (throttled `9`) / `Reel=26 FPS` (throttled `13`); added `<2,000 px` `WaitBite` gatekeeper (`0.0039 ms/frame` host) + periodic safety refine; added `±96×±64` `Reel` dynamic tracking window; added HUD joystick/button pre-masking and `InferenceEp` (`auto/cpu/ncnn`) for `fish_n_640.onnx`.
 
 ### 🐛 Bug Fixes

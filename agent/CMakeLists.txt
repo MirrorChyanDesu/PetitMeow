@@ -51,6 +51,7 @@ add_library(petit_core STATIC
     src/nav/voxel_detector.cpp
     src/nav/pose_estimator.cpp
     src/nav/route_planner.cpp
+    src/nav/nav_session.cpp
     src/nav/task_nav_actions.cpp
 )
 
@@ -134,6 +135,7 @@ if (PETIT_BUILD_TESTS)
         tests/test_probe.cpp
         tests/test_v3_vision.cpp
         tests/test_v3_nav.cpp
+        tests/test_v4_nav_migration.cpp
     )
     target_link_libraries(petit_agent_tests PRIVATE petit_core)
     target_include_directories(petit_agent_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
