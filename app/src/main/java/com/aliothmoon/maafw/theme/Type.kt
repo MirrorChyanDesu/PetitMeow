@@ -118,3 +118,108 @@ val Typography = Typography(
         letterSpacing = 0.sp,
     ),
 )
+
+private val AppleHigTypography = Typography.copy(
+    displayLarge = Typography.displayLarge.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp),
+    displayMedium = Typography.displayMedium.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp),
+    displaySmall = Typography.displaySmall.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.25).sp),
+    headlineLarge = Typography.headlineLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.25).sp),
+    headlineMedium = Typography.headlineMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp),
+    headlineSmall = Typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.15).sp),
+    titleLarge = Typography.titleLarge.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.15).sp),
+    titleMedium = Typography.titleMedium.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.1).sp),
+    titleSmall = Typography.titleSmall.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp),
+    labelLarge = Typography.labelLarge.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp),
+)
+
+private val MaterialExpressiveTypography = Typography.copy(
+    displayLarge = Typography.displayLarge.copy(fontWeight = FontWeight.Medium, letterSpacing = (-0.25).sp),
+    displayMedium = Typography.displayMedium.copy(fontWeight = FontWeight.Medium, letterSpacing = (-0.15).sp),
+    displaySmall = Typography.displaySmall.copy(fontWeight = FontWeight.Medium, letterSpacing = (-0.1).sp),
+    headlineLarge = Typography.headlineLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.15).sp),
+    headlineMedium = Typography.headlineMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.1).sp),
+    headlineSmall = Typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.05).sp),
+    titleLarge = Typography.titleLarge.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp),
+    titleMedium = Typography.titleMedium.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.05.sp),
+    labelLarge = Typography.labelLarge.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.1.sp),
+    labelMedium = Typography.labelMedium.copy(fontWeight = FontWeight.Medium, letterSpacing = 0.15.sp),
+    labelSmall = Typography.labelSmall.copy(fontWeight = FontWeight.Medium, letterSpacing = 0.15.sp),
+)
+
+private const val TabularFiguresFeature = "tnum"
+
+private val LinearStudioTypography = Typography(
+    displayLarge = Typography.displayLarge.copy(
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.4).sp,
+        fontFeatureSettings = TabularFiguresFeature,
+    ),
+    displayMedium = Typography.displayMedium.copy(
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.3).sp,
+        fontFeatureSettings = TabularFiguresFeature,
+    ),
+    displaySmall = Typography.displaySmall.copy(
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.2).sp,
+        fontFeatureSettings = TabularFiguresFeature,
+    ),
+    headlineLarge = Typography.headlineLarge.copy(
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.25).sp,
+        fontFeatureSettings = TabularFiguresFeature,
+    ),
+    headlineMedium = Typography.headlineMedium.copy(
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.2).sp,
+        fontFeatureSettings = TabularFiguresFeature,
+    ),
+    headlineSmall = Typography.headlineSmall.copy(
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.15).sp,
+        fontFeatureSettings = TabularFiguresFeature,
+    ),
+    titleLarge = Typography.titleLarge.copy(
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.15).sp,
+        fontFeatureSettings = TabularFiguresFeature,
+    ),
+    titleMedium = Typography.titleMedium.copy(
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.1).sp,
+        fontFeatureSettings = TabularFiguresFeature,
+    ),
+    titleSmall = Typography.titleSmall.copy(
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.sp,
+        fontFeatureSettings = TabularFiguresFeature,
+    ),
+    bodyLarge = Typography.bodyLarge.copy(fontFeatureSettings = TabularFiguresFeature),
+    bodyMedium = Typography.bodyMedium.copy(fontFeatureSettings = TabularFiguresFeature),
+    bodySmall = Typography.bodySmall.copy(fontFeatureSettings = TabularFiguresFeature),
+    labelLarge = Typography.labelLarge.copy(
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.05.sp,
+        fontFeatureSettings = TabularFiguresFeature,
+    ),
+    labelMedium = Typography.labelMedium.copy(
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.1.sp,
+        fontFeatureSettings = TabularFiguresFeature,
+    ),
+    labelSmall = Typography.labelSmall.copy(
+        fontWeight = FontWeight.Medium,
+        letterSpacing = 0.1.sp,
+        fontFeatureSettings = TabularFiguresFeature,
+    ),
+)
+
+/** 按 [ThemeStyle] 返回缓存的光学字距/等宽数字字阶；中英文混排均保持舒适字重与行高 */
+fun typographyOf(style: ThemeStyle): Typography = when (style) {
+    ThemeStyle.DEFAULT,
+    ThemeStyle.SEMI_DESIGN,
+    -> Typography
+    ThemeStyle.APPLE_HIG -> AppleHigTypography
+    ThemeStyle.MATERIAL_EXPRESSIVE -> MaterialExpressiveTypography
+    ThemeStyle.LINEAR_STUDIO -> LinearStudioTypography
+}

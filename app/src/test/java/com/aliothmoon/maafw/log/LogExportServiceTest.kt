@@ -8,7 +8,13 @@ import io.mockk.unmockkObject
 import com.aliothmoon.maafw.MaaDispatchers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import org.junit.After
+import org.junit.Assert.assertFalse
 import org.junit.Assume.assumeTrue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -172,11 +178,46 @@ class LogExportServiceTest {
         }
     }
 
-    private fun service(secrets: List<String> = emptyList(), maxZipBytes: Long = Long.MAX_VALUE) = LogExportService(
+    @Test
+    fun `debug export appends anonymous diagnostics index without paths or secrets`() = runTest {
+        File(base, "log/maafw.log").apply {
+            parentFile!!.mkdirs()
+            writeText("framework log body")
+        }
+        File(base, "log/on_error/shot_uid_999.png").apply {
+            parentFile!!.mkdirs()
+            writeBytes(byteArrayOf(1, 2, 3, 4))
+        }
+
+        val zip = service(debugMode = true).exportZip()
+        assertNotNull(zip)
+        ZipFile(zip!!).use { archive ->
+            val entry = archive.getEntry("diagnostics_index.json")
+            assertNotNull("Expected diagnostics_index.json in debug export", entry)
+            val raw = archive.getInputStream(entry).readBytes().decodeToString()
+            assertFalse("Index must not leak file paths", "shot_uid_999" in raw)
+            assertFalse("Index must not leak base dir", base.name in raw)
+
+            val root = Json.parseToJsonElement(raw).jsonObject
+            assertEquals(1, root["schema_version"]!!.jsonPrimitive.int)
+            assertEquals(LogExportCollector.ROLLING_KEEP_DAYS, root["retention_days"]!!.jsonPrimitive.int)
+            assertEquals(2, root["file_count"]!!.jsonPrimitive.int)
+            assertEquals("framework log body".length + 4L, root["total_raw_bytes"]!!.jsonPrimitive.long)
+            val categories = root["categories"]!!.jsonObject
+            assertEquals(1, categories["framework_logs"]!!.jsonPrimitive.int)
+            assertEquals(1, categories["images"]!!.jsonPrimitive.int)
+        }
+    }
+
+    private fun service(
+        secrets: List<String> = emptyList(),
+        maxZipBytes: Long = Long.MAX_VALUE,
+        debugMode: Boolean = false,
+    ) = LogExportService(
         context = mockk<Context>(),
         baseDir = { base },
         roots = { listOf(File(base, "log"), File(base, "debug")) },
-        debugMode = { false },
+        debugMode = { debugMode },
         deviceInfo = { "device snapshot" },
         secrets = { secrets },
         maxZipBytes = maxZipBytes,

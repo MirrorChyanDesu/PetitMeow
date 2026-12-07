@@ -498,6 +498,18 @@ class TrainPetitDetectorTests(unittest.TestCase):
         self.assertAlmostEqual(decoded_u[0][1], 0.91, places=5)
         self.assertEqual(decoded_u[0][2], (300.0, 230.0, 340.0, 250.0))
 
+        # 旧版 3 类 fish_n_640 ([7, 8400]) 在默认 9 类 schema 下也必须自动转置为 [N, 7]。
+        mat_7x20 = [[0.0] * 20 for _ in range(7)]
+        mat_7x20[0][5] = 200.0
+        mat_7x20[1][5] = 180.0
+        mat_7x20[2][5] = 30.0
+        mat_7x20[3][5] = 24.0
+        mat_7x20[4 + 2][5] = 0.88
+        decoded_legacy = tpd.decode_yolo_output_2d(mat_7x20, num_classes=9, conf_threshold=0.25)
+        self.assertEqual(len(decoded_legacy), 1)
+        self.assertEqual(decoded_legacy[0][0], 2)
+        self.assertAlmostEqual(decoded_legacy[0][1], 0.88, places=5)
+
         # end2end [N, 6] 过滤损坏超大/NaN 类别 ID。
         end2end = [
             [10.0, 20.0, 50.0, 60.0, 0.90, 1.0],
@@ -524,6 +536,60 @@ class TrainPetitDetectorTests(unittest.TestCase):
         env = json.loads(buf.getvalue())
         self.assertEqual(env["recommended_rtx4060_8gib"]["batch"], 8)
         self.assertEqual(env["recommended_rtx4060_8gib"]["imgsz"], 640)
+
+    def test_12_onnx_fp16_graph_transforms(self) -> None:
+        import importlib.util
+
+        if importlib.util.find_spec("onnx") is None or importlib.util.find_spec("onnxruntime") is None:
+            self.skipTest("onnx / onnxruntime not installed in this interpreter")
+        import numpy as np
+        import onnx
+        import onnxruntime as ort
+        from onnx import TensorProto, helper, numpy_helper
+
+        # 1. fp16-weights: initializer 同时声明在 graph.input（keep_initializers_as_inputs）时不得违反 SSA。
+        w_arr = np.linspace(-0.5, 0.5, 128, dtype=np.float32).reshape(8, 16)
+        w_init = numpy_helper.from_array(w_arr, name="W")
+        g_wt = helper.make_graph(
+            nodes=[helper.make_node("MatMul", ["X", "W"], ["Y"])],
+            name="wt_ssa_test",
+            inputs=[
+                helper.make_tensor_value_info("X", TensorProto.FLOAT, [1, 8]),
+                helper.make_tensor_value_info("W", TensorProto.FLOAT, [8, 16]),
+            ],
+            outputs=[helper.make_tensor_value_info("Y", TensorProto.FLOAT, [1, 16])],
+            initializer=[w_init],
+        )
+        m_wt = helper.make_model(g_wt, opset_imports=[helper.make_opsetid("", 18)])
+        m_wt_q = tpd.convert_model_fp16_weights(m_wt)
+        onnx.checker.check_model(m_wt_q)
+        self.assertNotIn("W", [i.name for i in m_wt_q.graph.input])
+        sess_wt = ort.InferenceSession(m_wt_q.SerializeToString(), providers=["CPUExecutionProvider"])
+        x_in = np.ones((1, 8), dtype=np.float32)
+        y_out = sess_wt.run(None, {"X": x_in})[0]
+        self.assertTrue(np.allclose(y_out, x_in @ w_arr, atol=1e-2))
+
+        # 2. fp16: 覆盖动态 Concat 产出的 Resize scales（补 Cast to FLOAT）。
+        if importlib.util.find_spec("onnxconverter_common") is None:
+            self.skipTest("onnxconverter_common not installed")
+        s_hi = numpy_helper.from_array(np.array([1.0, 1.0], dtype=np.float32), name="s_hi")
+        s_lo = numpy_helper.from_array(np.array([2.0, 2.0], dtype=np.float32), name="s_lo")
+        g_rs = helper.make_graph(
+            nodes=[
+                helper.make_node("Concat", ["s_hi", "s_lo"], ["dyn_scales"], axis=0),
+                helper.make_node("Resize", ["X", "", "dyn_scales"], ["Y"], mode="nearest"),
+            ],
+            name="fp16_dyn_resize_test",
+            inputs=[helper.make_tensor_value_info("X", TensorProto.FLOAT, [1, 1, 2, 2])],
+            outputs=[helper.make_tensor_value_info("Y", TensorProto.FLOAT, [1, 1, 4, 4])],
+            initializer=[s_hi, s_lo],
+        )
+        m_rs = helper.make_model(g_rs, opset_imports=[helper.make_opsetid("", 18)])
+        m_rs_q = tpd.convert_model_fp16_safe(m_rs)
+        onnx.checker.check_model(m_rs_q)
+        sess_rs = ort.InferenceSession(m_rs_q.SerializeToString(), providers=["CPUExecutionProvider"])
+        y_rs = sess_rs.run(None, {"X": np.ones((1, 1, 2, 2), dtype=np.float32)})[0]
+        self.assertEqual(y_rs.shape, (1, 1, 4, 4))
 
 
 if __name__ == "__main__":

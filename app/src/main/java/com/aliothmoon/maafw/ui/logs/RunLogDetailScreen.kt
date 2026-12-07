@@ -9,7 +9,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -19,53 +20,64 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aliothmoon.maafw.R
 import com.aliothmoon.maafw.log.RunLogDetailViewModel
-import com.aliothmoon.maafw.runner.RunLogKind
+import com.aliothmoon.maafw.runner.LogChannel
+import com.aliothmoon.maafw.runner.LogSeverityFilter
+import com.aliothmoon.maafw.runner.RunLogFilterState
+import com.aliothmoon.maafw.runner.RunLogGroup
+import com.aliothmoon.maafw.runner.RunLogTaskStatus
 import com.aliothmoon.maafw.runner.RunSessionOutcome
 import com.aliothmoon.maafw.runner.RunSessionRecord
 import com.aliothmoon.maafw.runner.elapsedText
+import com.aliothmoon.maafw.runner.filterSessionLogLines
+import com.aliothmoon.maafw.runner.formatLogTimestamp
+import com.aliothmoon.maafw.runner.formatSessionLinesRedactedJsonl
+import com.aliothmoon.maafw.runner.formatSessionLinesRedactedText
+import com.aliothmoon.maafw.runner.formatSingleLogRedactedText
 import com.aliothmoon.maafw.runner.groupRunLog
+import com.aliothmoon.maafw.runner.inferLogChannel
+import com.aliothmoon.maafw.runner.inferSessionLineTaskNames
 import com.aliothmoon.maafw.theme.MaaDesignTokens
 import com.aliothmoon.maafw.theme.MaaTheme
 import com.aliothmoon.maafw.theme.MaaTone
-import com.aliothmoon.maafw.ui.components.maaClickable
 import com.aliothmoon.maafw.ui.components.ListPlaceholder
-import com.aliothmoon.maafw.ui.components.MaaMarkdown
 import com.aliothmoon.maafw.ui.components.MaaRunLogTaskHeader
 import com.aliothmoon.maafw.ui.components.MaaToneBadge
-import com.aliothmoon.maafw.ui.components.RunLogLevelPrefixes
-import com.aliothmoon.maafw.ui.components.ansiAnnotated
-import com.aliothmoon.maafw.ui.components.rememberAnsiColorResolver
+import com.aliothmoon.maafw.ui.components.copyRedactedTextToClipboard
 import com.aliothmoon.maafw.ui.components.rememberRunLogCardStyle
 import com.aliothmoon.maafw.ui.components.rememberRunLogLevelPrefixes
-import com.aliothmoon.maafw.ui.components.runLogColor
-import com.aliothmoon.maafw.ui.components.runLogLevelSemantics
 import com.aliothmoon.maafw.ui.components.runLogLineFrame
+import com.aliothmoon.maafw.ui.tasks.RunLogFilterStateSaver
+import com.aliothmoon.maafw.ui.tasks.StructuredLogEntryRow
+import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 
 /**
  * 一份历史日志的正文（二级页面）
  *
  * 正文是写入时就渲染好的成品文本，这里不再翻译——历史记录用当时的语言，
- * 与 `RunSessionRecord.Line` 的取舍一致
- *
- * 与运行日志面板同样按任务分组成卡片；旧版本写的文件没有任务标记，整份落进无标题组，照旧平铺
+ * 与 `RunSessionRecord.Line` 的取舍一致；复用 [LogConsoleBar] 与 [StructuredLogEntryRow]
+ * 提供级别/通道/关键词/正则筛选、错误跳转、三档密度、时间格式切换与脱敏文本/JSONL 复制。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -74,8 +86,16 @@ fun RunLogDetailScreen(
     onBack: () -> Unit,
     viewModel: RunLogDetailViewModel = koinViewModel(),
 ) {
+    val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     LaunchedEffect(fileName) { viewModel.load(fileName) }
+
+    var filterState by rememberSaveable(fileName, stateSaver = RunLogFilterStateSaver) {
+        mutableStateOf(RunLogFilterState())
+    }
+    var errorJumpCursor by rememberSaveable(fileName) { mutableIntStateOf(0) }
+    var highlightedLine by remember(fileName) { mutableStateOf<RunSessionRecord.Line?>(null) }
+    var pendingJumpLine by remember(fileName) { mutableStateOf<RunSessionRecord.Line?>(null) }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -100,70 +120,309 @@ fun RunLogDetailScreen(
         val records = state.records
         val header = remember(records) { records.firstNotNullOfOrNull { it as? RunSessionRecord.Header } }
         val footer = remember(records) { records.lastOrNull() as? RunSessionRecord.Footer }
-        val groups = remember(records) { groupRunLog(records.filterIsInstance<RunSessionRecord.Line>()) }
-        // 一次只展开一条：detail 展开就是十来行，多条同时展开这个列表没法看。
-        // 按对象认：同一份文件是只读快照，内容相同的两行仍是两个实例
-        var expandedLine by remember { mutableStateOf<RunSessionRecord.Line?>(null) }
-        // 用户点过的分组以点过的为准；按组序记，只读快照里组序不会变
-        val toggled = remember { mutableStateMapOf<Int, Boolean>() }
+        val allLines = remember(records) { records.filterIsInstance<RunSessionRecord.Line>() }
+        val taskByLine = remember(allLines) { inferSessionLineTaskNames(allLines) }
+        val filterResult = remember(allLines, filterState) {
+            filterSessionLogLines(allLines, filterState)
+        }
+        val filteredLines = filterResult.entries
+        val errorLines = remember(filterResult) {
+            filterResult.errorPositions.map { filteredLines[it] }
+        }
+        LaunchedEffect(errorLines.size) {
+            if (errorLines.isEmpty()) {
+                errorJumpCursor = 0
+                highlightedLine = null
+            } else if (errorJumpCursor >= errorLines.size) {
+                errorJumpCursor = errorLines.lastIndex
+            }
+        }
+
+        val groups = remember(filteredLines) { groupRunLog(filteredLines) }
+        val startMillis = allLines.firstOrNull()?.atMillis
+        // 一次只展开一条；按对象引用认，同一份只读快照中相同内容的两行仍是两个实例
+        var expandedLine by remember(records) { mutableStateOf<RunSessionRecord.Line?>(null) }
+        val toggled = remember(groups) { mutableStateMapOf<Int, Boolean>() }
+        val detailRows by remember(header, groups, footer, toggled) {
+            derivedStateOf { buildSessionDetailRows(header, groups, footer, toggled) }
+        }
+
+        val listState = rememberLazyListState()
+        val scope = rememberCoroutineScope()
+
+        fun jumpToError(nextCursor: Int) {
+            if (errorLines.isEmpty()) return
+            val wrapped = ((nextCursor % errorLines.size) + errorLines.size) % errorLines.size
+            errorJumpCursor = wrapped
+            val target = errorLines[wrapped]
+            highlightedLine = target
+            // 先读展开前的 detailRows，避免改动 toggled 后在 LazyColumn 重组前按旧项数滚动
+            val preIndex = detailRows.indexOfFirst { it is SessionDetailRow.LineItem && it.line === target }
+            if (preIndex >= 0) {
+                pendingJumpLine = null
+                scope.launch { listState.scrollToItem(preIndex) }
+            } else {
+                val ownerGroupIndex = groups.indexOfFirst { g -> g.start != null && g.lines.any { it === target } }
+                if (ownerGroupIndex >= 0) {
+                    toggled[ownerGroupIndex] = true
+                }
+                pendingJumpLine = target
+            }
+        }
+
+        LaunchedEffect(detailRows, pendingJumpLine) {
+            val target = pendingJumpLine ?: return@LaunchedEffect
+            val rowIdx = detailRows.indexOfFirst { it is SessionDetailRow.LineItem && it.line === target }
+            if (rowIdx >= 0) {
+                pendingJumpLine = null
+                listState.scrollToItem(rowIdx)
+            }
+        }
+
         val cardStyle = rememberRunLogCardStyle()
         val prefixes = rememberRunLogLevelPrefixes()
-        val lineRow: @Composable (RunSessionRecord.Line, Boolean, Boolean) -> Unit = { line, inCard, last ->
-            LineRow(
-                line = line,
-                expanded = expandedLine === line,
-                prefixes = prefixes,
-                onToggle = { expandedLine = if (expandedLine === line) null else line },
-                modifier = Modifier.runLogLineFrame(cardStyle, inCard, last),
-            )
-        }
-        Box(
+
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize(),
-                contentPadding = PaddingValues(MaaDesignTokens.Spacing.lg),
-            ) {
-                // 键按组序 + 组内序：点开收起一组时后面的项整体挪位，没有键的话箭头动画会错位到别的表头上
-                header?.let { item(key = "header") { HeaderBlock(it) } }
-                groups.forEachIndexed { index, group ->
-                    if (group.start == null) {
-                        itemsIndexed(group.lines, key = { i, _ -> "p$index-$i" }) { _, line -> lineRow(line, false, false) }
-                        return@forEachIndexed
-                    }
-                    // 文件里的都已经跑完：没有结束行的算中断，不算进行中
-                    val isLast = index == groups.lastIndex
-                    val expanded = toggled[index] ?: group.expandedByDefault(running = false, isLast = isLast)
-                    val showLines = expanded && group.lines.isNotEmpty()
-                    item(key = "h$index", contentType = HEADER_CONTENT_TYPE) {
-                        MaaRunLogTaskHeader(
-                            title = group.title.orEmpty(),
-                            status = group.status(running = false, isLast = isLast),
-                            elapsed = group.elapsedMillis?.let(::elapsedText),
-                            warnings = group.warnings,
-                            expanded = expanded,
-                            expandable = group.lines.isNotEmpty(),
-                            style = cardStyle,
-                            closesCard = !showLines,
-                            onToggle = { toggled[index] = !expanded },
+            if (allLines.isNotEmpty()) {
+                LogConsoleBar(
+                    state = filterState,
+                    onStateChange = { updated -> filterState = updated },
+                    matchedCount = filteredLines.size,
+                    totalCount = filterResult.totalCount,
+                    infoCount = filterResult.infoCount,
+                    successCount = filterResult.successCount,
+                    warnCount = filterResult.warnCount,
+                    errorCount = filterResult.errorCount,
+                    channelCounts = filterResult.channelCounts,
+                    regexError = filterResult.regexError,
+                    errorJumpIndex = errorJumpCursor,
+                    errorJumpTotal = errorLines.size,
+                    onPrevError = { jumpToError(errorJumpCursor - 1) },
+                    onNextError = { jumpToError(errorJumpCursor + 1) },
+                    onCopyRedactedText = {
+                        val redacted = formatSessionLinesRedactedText(
+                            lines = filteredLines,
+                            timestampMode = filterState.timestampMode,
                         )
+                        copyRedactedTextToClipboard(context, redacted)
+                    },
+                    onCopyRedactedJsonl = {
+                        val redacted = formatSessionLinesRedactedJsonl(
+                            lines = filteredLines,
+                            taskByLine = taskByLine,
+                        )
+                        copyRedactedTextToClipboard(context, redacted, label = "PetitMeow Session Log JSONL")
+                    },
+                    showExtendedSeverities = true,
+                    modifier = Modifier.padding(
+                        horizontal = MaaDesignTokens.Spacing.lg,
+                        vertical = MaaDesignTokens.Spacing.xs,
+                    ),
+                )
+                HorizontalDivider(
+                    thickness = MaaDesignTokens.Separator.thickness,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
+            }
+
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                if (state.records.isEmpty()) {
+                    ListPlaceholder(if (state.loading) R.string.common_loading else R.string.log_detail_empty)
+                } else if (allLines.isNotEmpty() && filteredLines.isEmpty()) {
+                    Column(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(MaaDesignTokens.Spacing.xs),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.log_console_filter_empty),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        TextButton(
+                            onClick = {
+                                filterState = filterState.copy(
+                                    query = "",
+                                    severity = LogSeverityFilter.ALL,
+                                    channel = null,
+                                )
+                            },
+                        ) {
+                            Text(stringResource(R.string.log_console_reset_filters))
+                        }
                     }
-                    if (showLines) {
-                        itemsIndexed(group.lines, key = { i, _ -> "l$index-$i" }) { i, line ->
-                            lineRow(line, true, i == group.lines.lastIndex)
+                } else {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(MaaDesignTokens.Spacing.lg),
+                    ) {
+                        items(detailRows, key = { it.key }, contentType = { it.contentType }) { row ->
+                            when (row) {
+                                is SessionDetailRow.SessionHeader -> HeaderBlock(row.header)
+                                is SessionDetailRow.TaskHeader -> MaaRunLogTaskHeader(
+                                    title = row.title,
+                                    status = row.status,
+                                    elapsed = row.elapsedMillis?.let(::elapsedText),
+                                    warnings = row.warnings,
+                                    expanded = row.expanded,
+                                    expandable = row.expandable,
+                                    style = cardStyle,
+                                    closesCard = row.closesCard,
+                                    onToggle = { toggled[row.groupIndex] = !row.expanded },
+                                )
+                                is SessionDetailRow.LineItem -> {
+                                    val line = row.line
+                                    val channel = remember(row.key, line) { inferLogChannel(line) }
+                                    val formattedTime = formatLogTimestamp(
+                                        atMillis = line.atMillis,
+                                        mode = filterState.timestampMode,
+                                        prevMillis = row.prevMillis,
+                                        startMillis = startMillis,
+                                    )
+                                    StructuredLogEntryRow(
+                                        entryKey = row.key,
+                                        kind = line.kind,
+                                        channel = channel,
+                                        time = formattedTime,
+                                        body = line.text,
+                                        detail = line.detail,
+                                        expanded = expandedLine === line,
+                                        prefixes = prefixes,
+                                        onToggle = { expandedLine = if (expandedLine === line) null else line },
+                                        density = filterState.density,
+                                        softWrap = filterState.softWrap,
+                                        showSystemChannelBadge = filterState.channel == LogChannel.SYSTEM,
+                                        searchQuery = filterState.query,
+                                        useRegex = filterState.useRegex,
+                                        compiledRegex = filterResult.compiledRegex,
+                                        isJumpHighlighted = highlightedLine === line,
+                                        onCopyRedacted = {
+                                            val redacted = formatSingleLogRedactedText(
+                                                atMillis = line.atMillis,
+                                                kind = line.kind,
+                                                text = line.text,
+                                                detail = line.detail,
+                                                taskMark = line.task,
+                                                timestampMode = filterState.timestampMode,
+                                                prevMillis = row.prevMillis,
+                                                startMillis = startMillis,
+                                            )
+                                            copyRedactedTextToClipboard(context, redacted)
+                                        },
+                                        modifier = Modifier.runLogLineFrame(cardStyle, row.inCard, row.last),
+                                    )
+                                }
+                                is SessionDetailRow.SessionFooter -> FooterBlock(row.footer)
+                            }
                         }
                     }
                 }
-                footer?.let { item(key = "footer") { FooterBlock(it) } }
-            }
-            if (state.records.isEmpty()) {
-                ListPlaceholder(if (state.loading) R.string.common_loading else R.string.log_detail_empty)
             }
         }
     }
+}
+
+private sealed interface SessionDetailRow {
+    val key: Any
+    val contentType: String
+
+    data class SessionHeader(val header: RunSessionRecord.Header) : SessionDetailRow {
+        override val key: Any get() = "header"
+        override val contentType: String get() = "sessionHeader"
+    }
+
+    data class TaskHeader(
+        val groupIndex: Int,
+        val title: String,
+        val status: RunLogTaskStatus,
+        val elapsedMillis: Long?,
+        val warnings: Int,
+        val expanded: Boolean,
+        val expandable: Boolean,
+        val closesCard: Boolean,
+    ) : SessionDetailRow {
+        override val key: Any get() = "h$groupIndex"
+        override val contentType: String get() = HEADER_CONTENT_TYPE
+    }
+
+    data class LineItem(
+        override val key: String,
+        val line: RunSessionRecord.Line,
+        val inCard: Boolean,
+        val last: Boolean,
+        val prevMillis: Long?,
+    ) : SessionDetailRow {
+        override val contentType: String get() = "logLine"
+    }
+
+    data class SessionFooter(val footer: RunSessionRecord.Footer) : SessionDetailRow {
+        override val key: Any get() = "footer"
+        override val contentType: String get() = "sessionFooter"
+    }
+}
+
+private fun buildSessionDetailRows(
+    header: RunSessionRecord.Header?,
+    groups: List<RunLogGroup<RunSessionRecord.Line>>,
+    footer: RunSessionRecord.Footer?,
+    toggled: Map<Int, Boolean>,
+): List<SessionDetailRow> = buildList {
+    header?.let { add(SessionDetailRow.SessionHeader(it)) }
+    var prevMillis: Long? = null
+    groups.forEachIndexed { index, group ->
+        if (group.start == null) {
+            group.lines.forEachIndexed { i, line ->
+                add(
+                    SessionDetailRow.LineItem(
+                        key = "p$index-$i",
+                        line = line,
+                        inCard = false,
+                        last = false,
+                        prevMillis = prevMillis,
+                    ),
+                )
+                prevMillis = line.atMillis
+            }
+            return@forEachIndexed
+        }
+        val isLast = index == groups.lastIndex
+        // 文件里的都已经跑完：没有结束行的算中断，不算进行中
+        val status = group.status(running = false, isLast = isLast)
+        val expanded = toggled[index] ?: group.expandedByDefault(running = false, isLast = isLast)
+        val showLines = expanded && group.lines.isNotEmpty()
+        add(
+            SessionDetailRow.TaskHeader(
+                groupIndex = index,
+                title = group.title.orEmpty(),
+                status = status,
+                elapsedMillis = group.elapsedMillis,
+                warnings = group.warnings,
+                expanded = expanded,
+                expandable = group.lines.isNotEmpty(),
+                closesCard = !showLines,
+            ),
+        )
+        if (showLines) {
+            group.lines.forEachIndexed { i, line ->
+                add(
+                    SessionDetailRow.LineItem(
+                        key = "l$index-$i",
+                        line = line,
+                        inCard = true,
+                        last = i == group.lines.lastIndex,
+                        prevMillis = prevMillis,
+                    ),
+                )
+                prevMillis = line.atMillis
+            }
+        }
+    }
+    footer?.let { add(SessionDetailRow.SessionFooter(it)) }
 }
 
 @Composable
@@ -224,65 +483,6 @@ private fun FooterBlock(footer: RunSessionRecord.Footer) {
                     )
                 },
             )
-        }
-    }
-}
-
-@Composable
-private fun LineRow(
-    line: RunSessionRecord.Line,
-    expanded: Boolean,
-    prefixes: RunLogLevelPrefixes,
-    onToggle: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val ansiColor = rememberAnsiColorResolver()
-    val rendered = remember(line.text, line.kind, ansiColor) {
-        if (line.kind == RunLogKind.Agent || line.kind == RunLogKind.AgentError) {
-            ansiAnnotated(line.text, ansiColor)
-        } else {
-            AnnotatedString(line.text)
-        }
-    }
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .runLogLevelSemantics(prefixes, line.kind, line.text)
-            .then(if (line.detail != null) Modifier.maaClickable(onClick = onToggle) else Modifier),
-        horizontalArrangement = Arrangement.spacedBy(MaaDesignTokens.Spacing.sm),
-    ) {
-        Text(
-            text = logTimeOfDay(line.atMillis),
-            style = MaterialTheme.typography.labelSmall,
-            fontFamily = FontFamily.Monospace,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            // 与实时运行日志一致，focus 正文按 Markdown 与 HTML 子集渲染
-            if (line.kind == RunLogKind.Focus) {
-                MaaMarkdown(
-                    text = line.text,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = runLogColor(line.kind),
-                )
-            } else {
-                Text(
-                    text = rendered,
-                    style = MaterialTheme.typography.labelSmall,
-                    // 与运行日志面板同一条规矩：原始转储保持等宽，合成过的按正文排版
-                    fontFamily = if (line.kind == RunLogKind.Verbose) FontFamily.Monospace else null,
-                    color = runLogColor(line.kind),
-                )
-            }
-            if (expanded) {
-                Text(
-                    text = line.detail.orEmpty(),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = MaaDesignTokens.Spacing.xxs),
-                )
-            }
         }
     }
 }

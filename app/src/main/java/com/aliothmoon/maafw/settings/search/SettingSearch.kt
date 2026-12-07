@@ -187,7 +187,7 @@ object SettingSearchIndex {
         entry(R.string.settings_debug_mode, log, SettingAnchors.DEBUG_MODE, R.string.settings_debug_mode_desc),
         entry(R.string.settings_save_on_error, log, SettingAnchors.SAVE_ON_ERROR),
         entry(R.string.settings_theme, display, SettingAnchors.THEME, keywordsRes = R.string.search_keywords_theme),
-        entry(R.string.settings_theme_style, display, SettingAnchors.THEME_STYLE),
+        entry(R.string.settings_theme_style, display, SettingAnchors.THEME_STYLE, R.string.ui_style_picker_hint, R.string.ui_style_search_keywords),
         entry(R.string.settings_ui_scale, display, SettingAnchors.UI_SCALE, R.string.settings_ui_scale_desc, R.string.search_keywords_ui_scale),
         entry(R.string.wallpaper_title, display, SettingAnchors.WALLPAPER, R.string.wallpaper_desc, R.string.search_keywords_wallpaper),
         entry(R.string.settings_language, display, SettingAnchors.LANGUAGE, keywordsRes = R.string.search_keywords_language),

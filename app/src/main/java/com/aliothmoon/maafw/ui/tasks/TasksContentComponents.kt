@@ -61,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
@@ -89,6 +90,7 @@ import com.aliothmoon.maafw.theme.MaaIcons
 import com.aliothmoon.maafw.theme.MaaTheme
 import com.aliothmoon.maafw.theme.MaaTone
 import com.aliothmoon.maafw.theme.OpaqueTheme
+import com.aliothmoon.maafw.theme.isPureBlackSurface
 import com.aliothmoon.maafw.ui.components.MaaEmptyState
 import com.aliothmoon.maafw.ui.components.MaaOutlinedButton
 import com.aliothmoon.maafw.ui.components.MaaSelectableCard
@@ -386,6 +388,9 @@ internal fun TaskCategoryFilterBar(
                             chip.enabledCount,
                             chip.totalCount,
                         )
+                        val chipStyle = MaaTheme.style
+                        val chipScheme = MaterialTheme.colorScheme
+                        val tonalOnly = chipStyle.useTonalElevationOnly && !chipScheme.isPureBlackSurface()
                         FilterChip(
                             selected = selected,
                             onClick = {
@@ -396,6 +401,7 @@ internal fun TaskCategoryFilterBar(
                                     text = chipText,
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        fontFeatureSettings = "tnum",
                                     ),
                                     maxLines = 1,
                                 )
@@ -410,20 +416,30 @@ internal fun TaskCategoryFilterBar(
                                     )
                                 }
                             },
-                            shape = RoundedCornerShape(MaaTheme.style.radii.button),
+                            shape = RoundedCornerShape(chipStyle.radii.button),
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                selectedContainerColor = chipScheme.primaryContainer,
+                                selectedLabelColor = chipScheme.onPrimaryContainer,
+                                containerColor = if (chipScheme.isPureBlackSurface()) {
+                                    chipScheme.surfaceContainer
+                                } else {
+                                    chipScheme.surfaceContainerLow
+                                },
+                                labelColor = chipScheme.onSurfaceVariant,
                             ),
-                            border = FilterChipDefaults.filterChipBorder(
-                                enabled = true,
-                                selected = selected,
-                                borderColor = MaterialTheme.colorScheme.outlineVariant,
-                                selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
-                                borderWidth = MaaDesignTokens.Separator.thickness,
-                            ),
+                            border = if (tonalOnly) {
+                                null
+                            } else {
+                                FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = selected,
+                                    borderColor = chipScheme.outlineVariant.copy(
+                                        alpha = chipStyle.cardBorderAlpha.coerceAtLeast(0.65f),
+                                    ),
+                                    selectedBorderColor = chipScheme.primary.copy(alpha = 0.6f),
+                                    borderWidth = chipStyle.cardBorderWidth.coerceAtLeast(MaaDesignTokens.Separator.thickness),
+                                )
+                            },
                             modifier = Modifier.height(30.dp),
                         )
                     }
@@ -493,18 +509,28 @@ private fun CompactFilterToggleButton(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
+    val style = MaaTheme.style
     val scheme = MaterialTheme.colorScheme
+    val tonalOnly = style.useTonalElevationOnly && !scheme.isPureBlackSurface()
     Surface(
         modifier = Modifier
             .size(30.dp)
-            .clip(RoundedCornerShape(MaaTheme.style.radii.button))
+            .clip(RoundedCornerShape(style.radii.button))
             .clickable(enabled = enabled, onClick = onClick),
-        shape = RoundedCornerShape(MaaTheme.style.radii.button),
-        color = if (active) scheme.primaryContainer else scheme.surfaceContainerLow,
-        border = BorderStroke(
-            MaaDesignTokens.Separator.thickness,
-            if (active) scheme.primary.copy(alpha = 0.5f) else scheme.outlineVariant,
-        ),
+        shape = RoundedCornerShape(style.radii.button),
+        color = when {
+            active -> scheme.primaryContainer
+            scheme.isPureBlackSurface() -> scheme.surfaceContainer
+            else -> scheme.surfaceContainerLow
+        },
+        border = if (tonalOnly) {
+            null
+        } else {
+            BorderStroke(
+                style.cardBorderWidth.coerceAtLeast(MaaDesignTokens.Separator.thickness),
+                if (active) scheme.primary.copy(alpha = 0.6f) else scheme.outlineVariant,
+            )
+        },
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
@@ -823,17 +849,24 @@ private fun TaskGroupSectionHeader(
     expanded: Boolean,
     onToggle: () -> Unit,
 ) {
+    val style = MaaTheme.style
+    val scheme = MaterialTheme.colorScheme
+    val tonalOnly = style.useTonalElevationOnly && !scheme.isPureBlackSurface()
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(MaaTheme.style.radii.button))
+            .clip(RoundedCornerShape(style.radii.button))
             .clickable(onClick = onToggle),
-        shape = RoundedCornerShape(MaaTheme.style.radii.button),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(
-            MaaDesignTokens.Separator.thickness,
-            MaterialTheme.colorScheme.outlineVariant,
-        ),
+        shape = RoundedCornerShape(style.radii.button),
+        color = if (scheme.isPureBlackSurface()) scheme.surfaceContainer else scheme.surfaceContainerLow,
+        border = if (tonalOnly) {
+            null
+        } else {
+            BorderStroke(
+                style.cardBorderWidth.coerceAtLeast(MaaDesignTokens.Separator.thickness),
+                scheme.outlineVariant,
+            )
+        },
     ) {
         Row(
             modifier = Modifier
@@ -862,6 +895,7 @@ private fun TaskGroupSectionHeader(
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp,
+                    fontFeatureSettings = "tnum",
                 ),
                 color = tone.content,
             )
@@ -939,20 +973,31 @@ private fun RowActionButton(
     modifier: Modifier = Modifier,
     active: Boolean = false,
 ) {
+    val style = MaaTheme.style
     val scheme = MaterialTheme.colorScheme
+    val tonalOnly = style.useTonalElevationOnly && !scheme.isPureBlackSurface()
     MaaOutlinedButton(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(MaaTheme.style.radii.card),
+        shape = RoundedCornerShape(style.radii.card),
         contentPadding = PaddingValues(horizontal = MaaDesignTokens.Spacing.md),
         colors = ButtonDefaults.outlinedButtonColors(
-            contentColor = scheme.primary,
+            containerColor = when {
+                active && tonalOnly -> scheme.primaryContainer
+                tonalOnly -> scheme.surfaceContainerLow
+                else -> Color.Transparent
+            },
+            contentColor = if (active && tonalOnly) scheme.onPrimaryContainer else scheme.primary,
             disabledContentColor = scheme.onSurface.copy(alpha = MaaDesignTokens.Alpha.disabledContent),
         ),
-        border = BorderStroke(
-            MaaDesignTokens.Separator.thickness,
-            if (active) scheme.primary else scheme.outline,
-        ),
+        border = if (tonalOnly && !active) {
+            null
+        } else {
+            BorderStroke(
+                style.cardBorderWidth.coerceAtLeast(MaaDesignTokens.Separator.thickness),
+                if (active) scheme.primary else scheme.outline.copy(alpha = style.cardBorderAlpha.coerceAtLeast(0.75f)),
+            )
+        },
         modifier = modifier.fillMaxHeight(),
     ) {
         if (icon != null) {

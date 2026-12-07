@@ -63,7 +63,7 @@ import com.aliothmoon.maafw.settings.SettingsIntent
 import com.aliothmoon.maafw.settings.SettingsUiState
 import com.aliothmoon.maafw.telemetry.TelemetryScreenshotPrefs
 import com.aliothmoon.maafw.theme.MaaDesignTokens
-import com.aliothmoon.maafw.theme.ThemeStyle
+import com.aliothmoon.maafw.theme.MaaTheme
 import com.aliothmoon.maafw.ui.components.MaaDescriptionPanel
 import com.aliothmoon.maafw.ui.components.MaaMarkdown
 import com.aliothmoon.maafw.ui.components.MaaAnnouncementDialog
@@ -87,6 +87,8 @@ import com.aliothmoon.maafw.ui.components.MaaSettingNavRow
 import com.aliothmoon.maafw.ui.components.MaaSettingRow
 import com.aliothmoon.maafw.ui.components.MaaSettingSwitchRow
 import com.aliothmoon.maafw.ui.components.MaaSettingsSection
+import com.aliothmoon.maafw.ui.components.ThemeStylePicker
+import com.aliothmoon.maafw.ui.components.themeStyleNameRes
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -141,7 +143,7 @@ fun SettingsScreen(
                     top = MaaDesignTokens.Spacing.sm,
                     bottom = MaaDesignTokens.Spacing.lg,
                 ),
-            verticalArrangement = Arrangement.spacedBy(MaaDesignTokens.Spacing.md),
+            verticalArrangement = Arrangement.spacedBy(MaaTheme.style.sectionSpacing),
         ) {
             SettingSearchField(query = query, onQueryChange = { query = it })
             if (searching) {
@@ -163,7 +165,7 @@ fun SettingsScreen(
                     val placeable = measurable.measure(constraints)
                     layout(placeable.width, placeable.height) { placeable.place(0, 0) }
                 },
-                verticalArrangement = Arrangement.spacedBy(MaaDesignTokens.Spacing.md),
+                verticalArrangement = Arrangement.spacedBy(MaaTheme.style.sectionSpacing),
             ) {
                 UpdateSection(settingsState, onSettingsIntent)
                 LogSection(state, onIntent, onOpenRunLogArchive, onOpenAppLog, onExportLogs)
@@ -220,17 +222,16 @@ private fun DisplaySection(
             )
         }
         SettingSearchTarget(SettingAnchors.THEME_STYLE) {
-            val styles = listOf(
-                ThemeStyle.DEFAULT to stringResource(R.string.settings_theme_style_default),
-                ThemeStyle.SEMI_DESIGN to stringResource(R.string.settings_theme_style_semi),
-            )
             MaaSettingRow(
                 title = stringResource(R.string.settings_theme_style),
                 icon = MaaIcons.Palette,
+                description = stringResource(R.string.ui_style_picker_hint),
+                value = stringResource(themeStyleNameRes(state.themeStyle)),
+                footerInset = false,
                 footer = {
-                    MaaSingleChoiceFlow(
-                        options = styles,
+                    ThemeStylePicker(
                         selected = state.themeStyle,
+                        themeMode = state.themeMode,
                         onSelect = { onIntent(SessionIntent.SetThemeStyle(it)) },
                     )
                 },

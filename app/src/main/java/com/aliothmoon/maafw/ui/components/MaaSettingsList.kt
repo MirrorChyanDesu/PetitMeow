@@ -1,7 +1,6 @@
 package com.aliothmoon.maafw.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,6 +45,9 @@ import com.aliothmoon.maafw.R
 import com.aliothmoon.maafw.theme.MaaDesignTokens
 import com.aliothmoon.maafw.theme.MaaIcons
 import com.aliothmoon.maafw.theme.MaaTheme
+import com.aliothmoon.maafw.theme.cardBorderOf
+import com.aliothmoon.maafw.theme.cardContainerColorOf
+import com.aliothmoon.maafw.theme.isPureBlackSurface
 
 /*
  * 设置主页的分组列表（行形态对齐 MaaMeow 的 SettingRow / SettingsDividedColumn）
@@ -78,13 +80,21 @@ fun MaaSettingsSection(
     if (revealToken != null) {
         LaunchedEffect(revealToken) { expanded = true }
     }
+    val style = MaaTheme.style
+    val scheme = MaterialTheme.colorScheme
+    val horizontalPad = style.cardPaddingHorizontal
+    val headerDividerColor = if (style.useTonalElevationOnly && !scheme.isPureBlackSurface()) {
+        scheme.outlineVariant.copy(alpha = 0.55f)
+    } else {
+        scheme.outlineVariant
+    }
     Card(
         modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = MaaTheme.style.cardElevation),
-        border = BorderStroke(MaaDesignTokens.Separator.thickness, MaterialTheme.colorScheme.outline),
+        colors = CardDefaults.cardColors(containerColor = cardContainerColorOf(scheme, style)),
+        elevation = CardDefaults.cardElevation(defaultElevation = style.cardElevation),
+        border = cardBorderOf(scheme, style),
     ) {
-        CompositionLocalProvider(LocalCardRowBleed provides MaaDesignTokens.Card.innerPadding) {
+        CompositionLocalProvider(LocalCardRowBleed provides horizontalPad) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
@@ -93,7 +103,7 @@ fun MaaSettingsSection(
                         .semantics { role = Role.Button }
                         .heightIn(min = MaaDesignTokens.RowHeight.setting)
                         .padding(
-                            horizontal = MaaDesignTokens.Card.innerPadding,
+                            horizontal = horizontalPad,
                             vertical = MaaDesignTokens.Spacing.sm,
                         ),
                     verticalAlignment = Alignment.CenterVertically,
@@ -128,8 +138,8 @@ fun MaaSettingsSection(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(
-                                    start = MaaDesignTokens.Card.innerPadding,
-                                    end = MaaDesignTokens.Card.innerPadding,
+                                    start = horizontalPad,
+                                    end = horizontalPad,
                                     bottom = MaaDesignTokens.Spacing.md,
                                 ),
                         )
@@ -139,13 +149,13 @@ fun MaaSettingsSection(
                     Column(modifier = Modifier.fillMaxWidth()) {
                         HorizontalDivider(
                             thickness = MaaDesignTokens.Separator.thickness,
-                            color = MaterialTheme.colorScheme.outlineVariant,
+                            color = headerDividerColor,
                         )
                         // 竖直内边距收到 xs：行自己带 56dp 高，再给 16dp 首尾就太空
                         MaaSettingsDividedColumn(
                             modifier = Modifier.padding(
                                 PaddingValues(
-                                    horizontal = MaaDesignTokens.Card.innerPadding,
+                                    horizontal = horizontalPad,
                                     vertical = MaaDesignTokens.Spacing.xs,
                                 ),
                             ),
@@ -166,7 +176,13 @@ fun MaaSettingsDividedColumn(
     dividerInset: Dp = TextInset,
     content: @Composable () -> Unit,
 ) {
-    val color = MaterialTheme.colorScheme.outlineVariant
+    val style = MaaTheme.style
+    val scheme = MaterialTheme.colorScheme
+    val color = if (style.useTonalElevationOnly && !scheme.isPureBlackSurface()) {
+        scheme.outlineVariant.copy(alpha = 0.55f)
+    } else {
+        scheme.outlineVariant
+    }
     // 布局阶段写、绘制阶段读，绘制总在布局之后
     val lines = remember { ArrayList<Int>() }
     Layout(
@@ -288,7 +304,7 @@ fun MaaSettingRow(
                     value?.let {
                         Text(
                             text = it,
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                             color = descriptionColor.copy(alpha = alpha),
                         )
                     }

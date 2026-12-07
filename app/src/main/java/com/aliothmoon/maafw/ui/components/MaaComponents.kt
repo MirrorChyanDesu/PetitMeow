@@ -1,6 +1,7 @@
 package com.aliothmoon.maafw.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -79,6 +80,8 @@ import com.aliothmoon.maafw.theme.MaaIcons
 import com.aliothmoon.maafw.theme.MaaMotion
 import com.aliothmoon.maafw.theme.MaaTheme
 import com.aliothmoon.maafw.theme.MaaTone
+import com.aliothmoon.maafw.theme.cardBorderOf
+import com.aliothmoon.maafw.theme.cardContainerColorOf
 import com.aliothmoon.maafw.ui.i18n.asUiText
 
 // 不依赖组合，提到文件级免得每次重组重建一整套 transition
@@ -110,8 +113,8 @@ fun MaaCard(
     initiallyExpanded: Boolean = true,
     /** 收起时贴着箭头展示的单行摘要；展开后隐藏——正文自己会说明当前选择 */
     summary: String? = null,
-    // 默认参数不能读 CompositionLocal；innerPadding 两风格同值，静态回落安全
-    contentPadding: PaddingValues = PaddingValues(MaaDesignTokens.Card.innerPadding),
+    /** 为 null 时跟随当前 [MaaTheme.style] 的水平/竖直卡片内边距 */
+    contentPadding: PaddingValues? = null,
     /** 非空且变了就展开一次（设置搜索定位用）；不锁定，用户之后照样能收起 */
     revealToken: Any? = null,
     content: @Composable ColumnScope.() -> Unit,
@@ -122,18 +125,24 @@ fun MaaCard(
     if (canCollapse && revealToken != null) {
         LaunchedEffect(revealToken) { expanded = true }
     }
+    val style = MaaTheme.style
+    val scheme = MaterialTheme.colorScheme
+    val resolvedPadding = contentPadding ?: PaddingValues(
+        horizontal = style.cardPaddingHorizontal,
+        vertical = style.cardPaddingVertical,
+    )
 
     Card(
         modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = MaaTheme.style.cardElevation),
-        border = BorderStroke(MaaDesignTokens.Separator.thickness, MaterialTheme.colorScheme.outline),
+        colors = CardDefaults.cardColors(containerColor = cardContainerColorOf(scheme, style)),
+        elevation = CardDefaults.cardElevation(defaultElevation = style.cardElevation),
+        border = cardBorderOf(scheme, style),
     ) {
         CompositionLocalProvider(
-            LocalCardRowBleed provides contentPadding.calculateStartPadding(LayoutDirection.Ltr),
+            LocalCardRowBleed provides resolvedPadding.calculateStartPadding(LayoutDirection.Ltr),
         ) {
             Column(
-                modifier = Modifier.padding(contentPadding),
+                modifier = Modifier.padding(resolvedPadding),
                 verticalArrangement = Arrangement.spacedBy(MaaDesignTokens.Spacing.sm),
             ) {
                 // 动画状态放在 chevron 内部：不可折叠的卡片压根不组合它，也就不必付一个
@@ -299,13 +308,15 @@ fun MaaButton(
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
     content: @Composable RowScope.() -> Unit,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Button(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.maaPressScale(interactionSource, enabled = enabled),
         enabled = enabled,
         shape = shape,
         colors = colors,
         contentPadding = contentPadding,
+        interactionSource = interactionSource,
         content = content,
     )
 }
@@ -317,18 +328,25 @@ fun MaaOutlinedButton(
     enabled: Boolean = true,
     shape: Shape = RoundedCornerShape(MaaTheme.style.radii.button),
     colors: ButtonColors = ButtonDefaults.outlinedButtonColors(),
-    border: BorderStroke? = ButtonDefaults.outlinedButtonBorder(enabled),
+    border: BorderStroke? = BorderStroke(
+        width = MaaTheme.style.cardBorderWidth.coerceAtLeast(MaaDesignTokens.Separator.thickness),
+        color = MaterialTheme.colorScheme.outline.copy(
+            alpha = if (enabled) MaaTheme.style.cardBorderAlpha.coerceAtLeast(0.75f) else 0.38f,
+        ),
+    ),
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
     content: @Composable RowScope.() -> Unit,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     OutlinedButton(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.maaPressScale(interactionSource, enabled = enabled),
         enabled = enabled,
         shape = shape,
         colors = colors,
         border = border,
         contentPadding = contentPadding,
+        interactionSource = interactionSource,
         content = content,
     )
 }
@@ -447,8 +465,8 @@ fun MaaNavigationRow(
 @Composable
 fun MaaCardSurface(
     modifier: Modifier = Modifier,
-    color: Color = MaterialTheme.colorScheme.surface,
-    border: BorderStroke = BorderStroke(MaaDesignTokens.Separator.thickness, MaterialTheme.colorScheme.outline),
+    color: Color = cardContainerColorOf(MaterialTheme.colorScheme, MaaTheme.style),
+    border: BorderStroke? = cardBorderOf(MaterialTheme.colorScheme, MaaTheme.style),
     content: @Composable () -> Unit,
 ) {
     Surface(
@@ -535,24 +553,28 @@ fun MaaSelectableCard(
     enabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
+    val style = MaaTheme.style
+    val scheme = MaterialTheme.colorScheme
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) scheme.primaryContainer else cardContainerColorOf(scheme, style),
+        animationSpec = MaaMotion.press(MaaMotion.DURATION_SHORT),
+        label = "selectableCardBg",
+    )
+    val border = if (selected) {
+        BorderStroke(
+            width = if (style.cardBorderWidth >= 1.dp) 1.5.dp else MaaDesignTokens.Border.selected,
+            color = scheme.primary,
+        )
+    } else {
+        cardBorderOf(scheme, style)
+    }
     MaaCardSurface(
         modifier = modifier
             .fillMaxWidth()
             .maaClickable(enabled = enabled, shape = MaterialTheme.shapes.medium, onClick = onClick)
             .alpha(if (enabled) 1f else MaaDesignTokens.Alpha.disabled),
-        color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
-        border = BorderStroke(
-            width = if (selected) MaaDesignTokens.Border.selected else MaaDesignTokens.Separator.thickness,
-            color = if (selected) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.outline
-            },
-        ),
+        color = containerColor,
+        border = border,
         content = content,
     )
 }
@@ -643,7 +665,7 @@ fun MaaInfoRow(label: String, value: String) {
         )
         Text(
             text = value,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
             textAlign = TextAlign.End,
             modifier = Modifier.weight(1f),
         )
@@ -668,10 +690,23 @@ fun MaaToneBadge(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
 ) {
+    val style = MaaTheme.style
+    val badgeShape = RoundedCornerShape(style.radii.inner)
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(MaaTheme.style.radii.inner))
+            .clip(badgeShape)
             .background(tone.container)
+            .then(
+                if (style.cardBorderWidth >= 1.dp) {
+                    Modifier.border(
+                        width = MaaDesignTokens.Separator.thickness,
+                        color = tone.content.copy(alpha = 0.24f),
+                        shape = badgeShape,
+                    )
+                } else {
+                    Modifier
+                },
+            )
             .padding(
                 horizontal = MaaDesignTokens.Spacing.sm,
                 vertical = MaaDesignTokens.Spacing.xxs,

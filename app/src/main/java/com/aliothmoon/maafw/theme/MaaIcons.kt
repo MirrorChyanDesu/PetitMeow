@@ -325,6 +325,10 @@ object MaaIcons {
     private fun themed(@DrawableRes semiRes: Int, material: ImageVector): ImageVector =
         when (LocalThemeStyle.current) {
             ThemeStyle.SEMI_DESIGN -> SemiIcons.mono(semiRes)
-            ThemeStyle.DEFAULT -> material
+            ThemeStyle.DEFAULT,
+            ThemeStyle.APPLE_HIG,
+            ThemeStyle.MATERIAL_EXPRESSIVE,
+            ThemeStyle.LINEAR_STUDIO,
+            -> material
         }
 }

@@ -74,8 +74,9 @@ import com.aliothmoon.maafw.session.SessionUiState
 import com.aliothmoon.maafw.i18n.asString
 import com.aliothmoon.maafw.ui.i18n.diagnosticsSummaryUiText
 import com.aliothmoon.maafw.theme.MaaDesignTokens
-import com.aliothmoon.maafw.theme.MaaIcons
+import com.aliothmoon.maafw.theme.MaaTheme
 import com.aliothmoon.maafw.ui.components.MaaButton
+import com.aliothmoon.maafw.ui.components.MaaExpandChevron
 import com.aliothmoon.maafw.ui.components.MaaOutlinedButton
 import com.aliothmoon.maafw.ui.components.MaaSemanticOutlinedButton
 import com.aliothmoon.maafw.ui.components.LocalCardRowBleed
@@ -138,7 +139,7 @@ fun HomeScreen(
                     top = MaaDesignTokens.Spacing.sm,
                     bottom = MaaDesignTokens.Spacing.lg,
                 ),
-            verticalArrangement = Arrangement.spacedBy(MaaDesignTokens.Spacing.md),
+            verticalArrangement = Arrangement.spacedBy(MaaTheme.style.sectionSpacing),
         ) {
             OverviewCard(state, update, onSettingsIntent)
             SettingSearchTarget(SettingAnchors.RESOURCE) { ResourceCard(state, onIntent) }
@@ -356,12 +357,7 @@ private fun ExpandToggle(
             style = MaterialTheme.typography.bodySmall,
             color = tint,
         )
-        Icon(
-            imageVector = if (expanded) MaaIcons.ChevronUp else MaaIcons.ChevronDown,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(MaaDesignTokens.IconSize.sm),
-        )
+        MaaExpandChevron(expanded = expanded)
     }
 }
 

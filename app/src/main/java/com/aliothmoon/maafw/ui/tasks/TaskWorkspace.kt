@@ -842,7 +842,9 @@ private fun CollapsedLogBar(
 ) {
     val snapshot = runLog()
     val count = snapshot.progress.size
-    val logHasError = hasErrorHighlight || snapshot.progress.any { it.kind == RunLogKind.Error }
+    val logHasError = hasErrorHighlight || snapshot.all.any {
+        it.kind == RunLogKind.Error || it.kind == RunLogKind.AgentError
+    }
     if (count == 0 && !running && !hasDiagnosticsAvailable) return
     Surface(
         modifier = Modifier

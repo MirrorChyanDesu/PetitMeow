@@ -60,6 +60,9 @@ enum class RunLogKind {
  */
 const val RUN_LOG_CAPACITY = 500
 
+/** 调试模式下扩大的单档环形缓冲容量：保留更长排障窗口而不影响默认内存占用与旧测试契约 */
+const val DEBUG_RUN_LOG_CAPACITY = 2000
+
 /**
  * 屏上那份的一拍快照；两档与省略信息一起发，界面不会拿到彼此对不上的半份
  *
@@ -72,6 +75,8 @@ data class RunLogSnapshot(
     val omittedRaw: Long = 0,
     /** 最老一条仍保留的原始行：省略提示插在它前面 */
     val firstRawId: Long? = null,
+    /** 拍快照时单档环形缓冲容量（默认 500，调试模式扩展至 2000） */
+    val capacity: Int = RUN_LOG_CAPACITY,
 ) {
     companion object {
         val EMPTY = RunLogSnapshot()

@@ -633,7 +633,11 @@ def decode_yolo_output_2d(
                 continue
             dets.append((int(round(raw_cls)), score, coords))
     else:
-        if is_ultralytics_transposed or (r_cnt == expected and c_cnt != expected):
+        if (
+            is_ultralytics_transposed
+            or (r_cnt == expected and c_cnt != expected)
+            or (c_cnt != expected and 5 <= r_cnt <= 128 and r_cnt < c_cnt)
+        ):
             iter_rows = ([float(rows[k][j]) for k in range(r_cnt)] for j in range(c_cnt))
         elif c_cnt == expected or c_cnt > 4:
             iter_rows = ([float(v) for v in row] for row in rows)
@@ -1047,6 +1051,139 @@ def _verify_onnx_parity(
     return summary
 
 
+def convert_model_fp16_safe(model: Any) -> Any:
+    """Convert ONNX model to FP16 (FP32 I/O) while preserving FP32 Resize roi/scales."""
+    import numpy as np  # type: ignore[import-not-found]
+    from onnx import TensorProto, helper, numpy_helper  # type: ignore[import-not-found]
+    from onnxconverter_common import float16  # type: ignore[import-not-found]
+
+    resize_aux = {
+        node.input[idx]
+        for node in model.graph.node
+        if node.op_type == "Resize"
+        for idx in (1, 2)
+        if idx < len(node.input) and node.input[idx]
+    }
+    model_fp16 = float16.convert_float_to_float16(
+        model,
+        keep_io_types=True,
+        op_block_list=[],
+        disable_shape_infer=True,
+    )
+    restored_fp32: set[str] = set()
+    for node in model_fp16.graph.node:
+        if node.op_type == "Constant" and any(o in resize_aux for o in node.output):
+            for attr in node.attribute:
+                if attr.name == "value" and attr.t.data_type == TensorProto.FLOAT16:
+                    attr.t.CopyFrom(numpy_helper.from_array(numpy_helper.to_array(attr.t).astype(np.float32)))
+                    restored_fp32.update(node.output)
+                elif attr.name == "value" and attr.t.data_type == TensorProto.FLOAT:
+                    restored_fp32.update(node.output)
+    for init in model_fp16.graph.initializer:
+        if init.name in resize_aux:
+            if init.data_type == TensorProto.FLOAT16:
+                init.CopyFrom(numpy_helper.from_array(numpy_helper.to_array(init).astype(np.float32), name=init.name))
+            if init.data_type == TensorProto.FLOAT:
+                restored_fp32.add(init.name)
+
+    # 非 Constant/initializer 动态算子产出的 Resize roi/scales，在 Resize 前补 Cast(to=FLOAT)。
+    dynamic_aux = resize_aux - restored_fp32
+    if dynamic_aux:
+        used_names = (
+            {i.name for i in model_fp16.graph.initializer}
+            | {i.name for i in model_fp16.graph.input}
+            | {o.name for o in model_fp16.graph.output}
+        )
+        for n in model_fp16.graph.node:
+            used_names.update(n.input)
+            used_names.update(n.output)
+        cast_cache: Dict[str, str] = {}
+        rebuilt = []
+        cast_idx = 0
+        for node in model_fp16.graph.node:
+            if node.op_type == "Resize":
+                for idx in (1, 2):
+                    if idx < len(node.input) and node.input[idx] in dynamic_aux:
+                        src_name = node.input[idx]
+                        fp32_name = cast_cache.get(src_name)
+                        if fp32_name is None:
+                            fp32_name = f"{src_name}__resize_fp32"
+                            while fp32_name in used_names:
+                                fp32_name += "_1"
+                            used_names.add(fp32_name)
+                            cast_cache[src_name] = fp32_name
+                            rebuilt.append(
+                                helper.make_node(
+                                    "Cast",
+                                    [src_name],
+                                    [fp32_name],
+                                    to=TensorProto.FLOAT,
+                                    name=f"resize_aux_fp32_{cast_idx}",
+                                )
+                            )
+                            cast_idx += 1
+                        node.input[idx] = fp32_name
+            rebuilt.append(node)
+        del model_fp16.graph.node[:]
+        model_fp16.graph.node.extend(rebuilt)
+
+    del model_fp16.graph.value_info[:]
+    return model_fp16
+
+
+def convert_model_fp16_weights(model: Any) -> Any:
+    """Store large FP32 initializers as FP16 with leading Cast-to-FP32 (SSA-safe)."""
+    import numpy as np  # type: ignore[import-not-found]
+    from onnx import TensorProto, helper, numpy_helper  # type: ignore[import-not-found]
+
+    used_names = (
+        {i.name for i in model.graph.initializer}
+        | {i.name for i in model.graph.input}
+        | {o.name for o in model.graph.output}
+    )
+    for node in model.graph.node:
+        used_names.update(node.input)
+        used_names.update(node.output)
+
+    new_inits = []
+    cast_nodes = []
+    converted_names: set[str] = set()
+    for init in model.graph.initializer:
+        if init.data_type == TensorProto.FLOAT:
+            arr = numpy_helper.to_array(init)
+            if arr.size >= 64 and bool(np.all(np.isfinite(arr))) and float(np.max(np.abs(arr))) <= 65000.0:
+                fp16_name = init.name + "__fp16"
+                while fp16_name in used_names:
+                    fp16_name += "_1"
+                used_names.add(fp16_name)
+                converted_names.add(init.name)
+                new_inits.append(numpy_helper.from_array(arr.astype(np.float16), name=fp16_name))
+                cast_nodes.append(
+                    helper.make_node(
+                        "Cast",
+                        [fp16_name],
+                        [init.name],
+                        to=TensorProto.FLOAT,
+                        name=f"deq_fp16_{len(cast_nodes)}",
+                    )
+                )
+                continue
+        new_inits.append(init)
+
+    del model.graph.initializer[:]
+    model.graph.initializer.extend(new_inits)
+    if converted_names:
+        kept_inputs = [inp for inp in model.graph.input if inp.name not in converted_names]
+        del model.graph.input[:]
+        model.graph.input.extend(kept_inputs)
+    existing_nodes = list(model.graph.node)
+    del model.graph.node[:]
+    model.graph.node.extend(cast_nodes)
+    model.graph.node.extend(existing_nodes)
+    del model.graph.value_info[:]
+    return model
+
+
 def _cmd_quantize(args: argparse.Namespace) -> int:
     schema = load_classes_schema(args.classes_schema)
     if not args.input.is_file():
@@ -1058,21 +1195,31 @@ def _cmd_quantize(args: argparse.Namespace) -> int:
     os.close(fd)
     tmp_path = Path(tmp_name)
     try:
-        if args.mode == "fp16":
+        if args.mode in ("fp16", "fp16-weights"):
             try:
+                import numpy as _np  # noqa: F401  # type: ignore[import-not-found]
                 import onnx  # type: ignore[import-not-found]
-                from onnxconverter_common import float16  # type: ignore[import-not-found]
             except ImportError:
                 print(
-                    "error: 'onnx' and 'onnxconverter-common' are required for fp16 quantization. "
+                    "error: 'onnx' and 'numpy' are required for fp16 / fp16-weights quantization. "
                     "Run 'python scripts/train_petit_detector.py check-env'.",
                     file=sys.stderr,
                 )
                 return 2
             model = onnx.load(str(args.input))
-            # 保持输入输出为 FP32，避免改动 MaaFramework / fish_onnx.cpp 的 NCHW float32 契约。
-            model_fp16 = float16.convert_float_to_float16(model, keep_io_types=True)
-            onnx.save(model_fp16, str(tmp_path))
+            if args.mode == "fp16":
+                try:
+                    import onnxconverter_common  # noqa: F401  # type: ignore[import-not-found]
+                except ImportError:
+                    print(
+                        "error: 'onnxconverter-common' is required for fp16 quantization. "
+                        "Run 'python scripts/train_petit_detector.py check-env'.",
+                        file=sys.stderr,
+                    )
+                    return 2
+                onnx.save(convert_model_fp16_safe(model), str(tmp_path))
+            else:
+                onnx.save(convert_model_fp16_weights(model), str(tmp_path))
         else:
             try:
                 from onnxruntime.quantization import QuantType, quantize_dynamic  # type: ignore[import-not-found]
@@ -1092,7 +1239,7 @@ def _cmd_quantize(args: argparse.Namespace) -> int:
         budget = evaluate_model_budget(tmp_path, schema, strict_target=not args.allow_over_budget)
         parity: Optional[Dict[str, Any]] = None
         if args.verify_parity:
-            default_diff = 0.05 if args.mode == "fp16" else 0.12
+            default_diff = 0.05 if args.mode in ("fp16", "fp16-weights") else 0.12
             try:
                 parity = _verify_onnx_parity(
                     args.input,
@@ -1241,10 +1388,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr.add_argument("--strict-target", action="store_true")
     p_tr.set_defaults(func=_cmd_train)
 
-    p_q = sub.add_parser("quantize", help="Quantize ONNX model (fp16 / int8-dynamic) with parity & budget gates.")
+    p_q = sub.add_parser("quantize", help="Quantize ONNX model (fp16 / fp16-weights / int8-dynamic) with parity & budget gates.")
     p_q.add_argument("--input", type=Path, required=True)
     p_q.add_argument("--output", type=Path, required=True)
-    p_q.add_argument("--mode", choices=("fp16", "int8-dynamic"), required=True)
+    p_q.add_argument("--mode", choices=("fp16", "fp16-weights", "int8-dynamic"), required=True)
     p_q.add_argument("--verify-parity", action=argparse.BooleanOptionalAction, default=True)
     p_q.add_argument("--sample-dir", type=Path, default=None)
     p_q.add_argument("--max-samples", type=int, default=8)

@@ -7,6 +7,11 @@ import androidx.core.content.FileProvider
 import com.aliothmoon.maafw.MaaDispatchers
 import com.aliothmoon.maafw.util.displayName
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import timber.log.Timber
 import java.io.BufferedOutputStream
 import java.io.File
@@ -16,6 +21,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.text.SimpleDateFormat
+import java.time.Instant
 import java.util.Date
 import java.util.Locale
 import java.util.zip.ZipEntry
@@ -81,19 +87,29 @@ class LogExportService(
     private fun writeZip(zip: File, files: List<File>, secrets: List<String>) {
         val base = baseDir()
         val plan = LogExportCollector.plan(files)
+        val includeDebugArtifacts = debugMode()
         // 量的是压缩后的字节
         val counter = CountingOutputStream(BufferedOutputStream(FileOutputStream(zip)))
         ZipOutputStream(counter).use { out ->
-            if (debugMode()) appendDeviceProperties(out)
+            if (includeDebugArtifacts) appendDeviceProperties(out)
             appendDeviceInfo(out)
             val skipped = mutableListOf<String>()
+            val categoryCounts = linkedMapOf<String, Int>()
+            var packedCount = 0
+            var packedRawBytes = 0L
             val ratio = CompressionRatio()
             fun append(file: File) {
                 // 正写着的 maafw.log 拷完会变长，原始大小取拷之前的
                 val length = file.length()
                 val before = counter.count
-                if (appendLogFile(out, file, base, secrets, skipped) && isText(file)) {
-                    ratio.record(length, counter.count - before)
+                if (appendLogFile(out, file, base, secrets, skipped)) {
+                    packedCount++
+                    packedRawBytes += length
+                    val category = categorizeExportFile(file.relativeTo(base).invariantSeparatorsPath, file.extension)
+                    categoryCounts[category] = (categoryCounts[category] ?: 0) + 1
+                    if (isText(file)) {
+                        ratio.record(length, counter.count - before)
+                    }
                 }
             }
             plan.required.forEach(::append)
@@ -111,6 +127,18 @@ class LogExportService(
                 out.putNextEntry(ZipEntry(SKIPPED_ENTRY))
                 out.write(skipped.joinToString("\n").toByteArray(Charsets.UTF_8))
                 out.closeEntry()
+            }
+            // 仅调试模式附带匿名统计索引，避免破坏非调试导出包的既有条目契约
+            if (includeDebugArtifacts) {
+                appendDiagnosticsIndex(
+                    out = out,
+                    exportedAtMillis = System.currentTimeMillis(),
+                    fileCount = packedCount,
+                    totalRawBytes = packedRawBytes,
+                    skippedCount = skipped.size,
+                    droppedCount = dropped.size,
+                    categoryCounts = categoryCounts,
+                )
             }
         }
     }
@@ -175,6 +203,32 @@ class LogExportService(
         }.onFailure { Timber.w(it, "collect device info failed") }
     }
 
+    private fun appendDiagnosticsIndex(
+        out: ZipOutputStream,
+        exportedAtMillis: Long,
+        fileCount: Int,
+        totalRawBytes: Long,
+        skippedCount: Int,
+        droppedCount: Int,
+        categoryCounts: Map<String, Int>,
+    ) {
+        runCatching {
+            val payload = buildDiagnosticsIndexJson(
+                exportedAtMillis = exportedAtMillis,
+                retentionDays = LogExportCollector.ROLLING_KEEP_DAYS,
+                fileCount = fileCount,
+                totalRawBytes = totalRawBytes,
+                skippedCount = skippedCount,
+                droppedCount = droppedCount,
+                maxZipBytes = maxZipBytes,
+                categoryCounts = categoryCounts,
+            )
+            out.putNextEntry(ZipEntry(DIAGNOSTICS_INDEX_ENTRY))
+            out.write(payload.toByteArray(Charsets.UTF_8))
+            out.closeEntry()
+        }.onFailure { Timber.w(it, "write diagnostics index failed") }
+    }
+
     /** 走 FileProvider 而非 file://：API 24 起后者直接抛 FileUriExposedException */
     private fun createShareIntent(zip: File): Intent {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", zip)
@@ -232,10 +286,65 @@ class LogExportService(
         const val PROPERTIES_ENTRY = "properties.txt"
         const val DEVICE_INFO_ENTRY = "device_info.txt"
         const val SKIPPED_ENTRY = "export_skipped.txt"
+        const val DIAGNOSTICS_INDEX_ENTRY = "diagnostics_index.json"
         const val MIME_ZIP = "application/zip"
         const val BUFFER_SIZE = 8 * 1024
         val TEXT_EXTENSIONS = setOf("log", "txt", "json", "jsonl")
+        val IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp")
 
         val STAMP = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
+
+        @OptIn(ExperimentalSerializationApi::class)
+        private val INDEX_JSON = Json {
+            prettyPrint = true
+            prettyPrintIndent = "  "
+        }
+
+        internal fun categorizeExportFile(relativePath: String, extension: String): String {
+            val normalized = "/${relativePath.lowercase(Locale.US)}"
+            val ext = extension.lowercase(Locale.US)
+            return when {
+                ext in IMAGE_EXTENSIONS -> "images"
+                "/crash/" in normalized || "/privileged_death/" in normalized -> "crashes"
+                "/debug/runs/" in normalized -> "diagnostics"
+                "/run/" in normalized -> "run_logs"
+                normalized.endsWith("/maafw.log") || "/maafw.bak." in normalized || "/maa.log" in normalized ->
+                    "framework_logs"
+                "/app.log" in normalized || "/logcat/" in normalized -> "app_logs"
+                else -> "other"
+            }
+        }
+
+        /** 构造纯匿名导出摘要：仅含时间戳、保留天数、体积预算与分类计数，严禁写入路径/UID/昵称/密钥 */
+        internal fun buildDiagnosticsIndexJson(
+            exportedAtMillis: Long,
+            retentionDays: Int,
+            fileCount: Int,
+            totalRawBytes: Long,
+            skippedCount: Int,
+            droppedCount: Int,
+            maxZipBytes: Long,
+            categoryCounts: Map<String, Int>,
+        ): String {
+            val root = buildJsonObject {
+                put("schema_version", 1)
+                put("exported_at_utc", Instant.ofEpochMilli(exportedAtMillis).toString())
+                put("retention_days", retentionDays)
+                put("file_count", fileCount)
+                put("total_raw_bytes", totalRawBytes)
+                put("skipped_count", skippedCount)
+                put("dropped_count", droppedCount)
+                put("max_zip_bytes", maxZipBytes)
+                put(
+                    "categories",
+                    buildJsonObject {
+                        categoryCounts.toSortedMap().forEach { (category, count) ->
+                            put(category, count)
+                        }
+                    },
+                )
+            }
+            return INDEX_JSON.encodeToString(JsonObject.serializer(), root) + "\n"
+        }
     }
 }

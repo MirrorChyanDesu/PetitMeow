@@ -23,6 +23,7 @@ import com.aliothmoon.maafw.runner.ResolutionPreset
 import com.aliothmoon.maafw.runner.ResolutionPresets
 import com.aliothmoon.maafw.runner.RunDurationLimit
 import com.aliothmoon.maafw.theme.ThemeStyle
+import com.aliothmoon.maafw.theme.parseThemeStyle as resolveThemeStyle
 import com.aliothmoon.maafw.theme.UiScale
 import com.aliothmoon.maafw.update.UpdateChannel
 import com.aliothmoon.maafw.update.UpdateSource
@@ -486,8 +487,7 @@ class AppSettingsManager(private val context: Context) : AppSettingsGateway {
     private fun parseOverlayMode(raw: String): OverlayControlMode =
         runCatching { OverlayControlMode.valueOf(raw) }.getOrDefault(OverlayControlMode.FLOAT_BALL)
 
-    private fun parseThemeStyle(raw: String): ThemeStyle =
-        runCatching { ThemeStyle.valueOf(raw) }.getOrDefault(ThemeStyle.DEFAULT)
+    private fun parseThemeStyle(raw: String): ThemeStyle = resolveThemeStyle(raw)
 
     private fun parseLiveBackend(raw: String): LiveBackend? =
         raw.takeIf(String::isNotEmpty)?.let { runCatching { LiveBackend.valueOf(it) }.getOrNull() }

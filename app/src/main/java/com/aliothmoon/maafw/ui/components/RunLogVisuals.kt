@@ -1,5 +1,10 @@
 package com.aliothmoon.maafw.ui.components
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.annotation.StringRes
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -10,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -34,16 +40,29 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.aliothmoon.maafw.R
 import com.aliothmoon.maafw.i18n.UiText
 import com.aliothmoon.maafw.i18n.asString
+import com.aliothmoon.maafw.runner.DEFAULT_MAX_HIGHLIGHTS
+import com.aliothmoon.maafw.runner.LogChannel
 import com.aliothmoon.maafw.runner.RunLogKind
 import com.aliothmoon.maafw.runner.RunLogTaskStatus
+import com.aliothmoon.maafw.runner.computeMatchRanges
 import com.aliothmoon.maafw.theme.MaaDesignTokens
 import com.aliothmoon.maafw.theme.MaaIcons
 import com.aliothmoon.maafw.theme.MaaTheme
+import com.aliothmoon.maafw.theme.MaaTone
+import com.aliothmoon.maafw.theme.cardBorderOf
+import com.aliothmoon.maafw.theme.cardContainerColorOf
 
 /**
  * 分级配色，对齐桌面端 MXU 的 `getLogColor`
@@ -61,6 +80,131 @@ fun runLogColor(kind: RunLogKind): Color = when (kind) {
     // stderr 上多半是 traceback 或加载器警告，切到「全部」时要能一眼挑出来
     RunLogKind.AgentError -> MaterialTheme.colorScheme.error
     RunLogKind.Agent, RunLogKind.Verbose -> MaterialTheme.colorScheme.onSurfaceVariant
+}
+
+/** 左侧 2.5dp 级别色条配色；错误色取 M3 error（MaaPalette 无 error 槽） */
+@Composable
+fun runLogAccentColor(kind: RunLogKind): Color = when (kind) {
+    RunLogKind.Error, RunLogKind.AgentError -> MaterialTheme.colorScheme.error
+    RunLogKind.Warning -> MaaTheme.palette.warning.content
+    RunLogKind.Success -> MaaTheme.palette.success.content
+    RunLogKind.Info, RunLogKind.Focus -> MaaTheme.palette.info.content
+    RunLogKind.Agent, RunLogKind.Verbose -> MaaTheme.palette.neutral.content.copy(alpha = 0.45f)
+}
+
+/** 左侧 2.5dp 级别强调条，直接绘制在行背景上避免额外子布局测量 */
+fun Modifier.runLogSeverityGutter(
+    color: Color,
+    width: Dp = 2.5.dp,
+    insetVertical: Dp = 1.dp,
+): Modifier = drawWithCache {
+    val barWidth = width.toPx()
+    val inset = insetVertical.toPx()
+    val radius = barWidth / 2f
+    onDrawBehind {
+        val barHeight = (size.height - inset * 2f).coerceAtLeast(barWidth)
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(0f, inset),
+            size = Size(barWidth, barHeight),
+            cornerRadius = CornerRadius(radius, radius),
+        )
+    }
+}
+
+@Composable
+fun runLogChannelTone(channel: LogChannel): MaaTone = when (channel) {
+    LogChannel.AGENT -> MaaTheme.palette.violet
+    LogChannel.NAV -> MaaTheme.palette.info
+    LogChannel.VISION -> MaaTheme.palette.success
+    LogChannel.FRAMEWORK -> MaaTheme.palette.warning
+    LogChannel.APP -> MaaTone(
+        content = MaterialTheme.colorScheme.primary,
+        container = MaterialTheme.colorScheme.primaryContainer,
+    )
+    LogChannel.SYSTEM -> MaaTheme.palette.neutral
+}
+
+@StringRes
+fun LogChannel.shortLabelRes(): Int = when (this) {
+    LogChannel.AGENT -> R.string.log_console_channel_agent
+    LogChannel.NAV -> R.string.log_console_channel_nav
+    LogChannel.VISION -> R.string.log_console_channel_vision
+    LogChannel.FRAMEWORK -> R.string.log_console_channel_framework
+    LogChannel.APP -> R.string.log_console_channel_app
+    LogChannel.SYSTEM -> R.string.log_console_channel_system
+}
+
+/** 紧凑等宽通道徽章（`AGENT` / `NAV` / `VISION` / `FW` / `APP` / `SYS`） */
+@Composable
+fun LogChannelBadge(
+    channel: LogChannel,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
+    val tone = runLogChannelTone(channel)
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(MaaTheme.style.radii.inner.coerceAtMost(4.dp)),
+        color = tone.container.copy(alpha = 0.65f),
+    ) {
+        Text(
+            text = stringResource(channel.shortLabelRes()),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = FontFamily.Monospace,
+                fontSize = if (compact) 8.5.sp else 9.sp,
+                lineHeight = if (compact) 11.sp else 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFeatureSettings = "tnum",
+            ),
+            color = tone.content,
+            maxLines = 1,
+            modifier = Modifier.padding(
+                horizontal = if (compact) 3.dp else 4.dp,
+                vertical = if (compact) 0.5.dp else 1.dp,
+            ),
+        )
+    }
+}
+
+/**
+ * 在保留原有 ANSI 颜色 span 的前提下叠加关键词/正则命中高亮；
+ * 单行命中数由 [maxMatches] 封顶，保证高频滚动流畅。
+ */
+fun applySearchHighlights(
+    source: AnnotatedString,
+    query: String,
+    useRegex: Boolean,
+    compiledRegex: Regex?,
+    highlightBg: Color,
+    highlightFg: Color,
+    maxMatches: Int = DEFAULT_MAX_HIGHLIGHTS,
+): AnnotatedString {
+    if (source.isEmpty() || query.isBlank()) return source
+    if (useRegex && compiledRegex == null) return source
+    val ranges = computeMatchRanges(source.text, query, useRegex, compiledRegex, maxMatches)
+    if (ranges.isEmpty()) return source
+    val markStyle = SpanStyle(
+        background = highlightBg,
+        color = highlightFg,
+        fontWeight = FontWeight.SemiBold,
+    )
+    return buildAnnotatedString {
+        append(source)
+        for (range in ranges) {
+            addStyle(markStyle, range.first, range.last + 1)
+        }
+    }
+}
+
+/** 写入系统剪贴板；调用方必须先通过脱敏格式化器处理文本，严禁传入未脱敏原文 */
+fun copyRedactedTextToClipboard(
+    context: Context,
+    text: String,
+    label: String = "PetitMeow Redacted Logs",
+) {
+    context.getSystemService(ClipboardManager::class.java)
+        ?.setPrimaryClip(ClipData.newPlainText(label, text))
 }
 
 /**
@@ -107,7 +251,12 @@ fun Modifier.runLogLevelSemantics(prefixes: RunLogLevelPrefixes, kind: RunLogKin
  * 跟随贴底也只能贴到卡顶
  */
 @Immutable
-class RunLogCardStyle(val fill: Color, val outline: Color, val radius: Dp) {
+class RunLogCardStyle(
+    val fill: Color,
+    val outline: Color,
+    val radius: Dp,
+    val border: BorderStroke? = BorderStroke(MaaDesignTokens.Separator.thickness, outline),
+) {
     internal val single: Shape = RoundedCornerShape(radius)
     internal val top: Shape = RoundedCornerShape(topStart = radius, topEnd = radius)
     internal val bottom: Shape = RoundedCornerShape(bottomStart = radius, bottomEnd = radius)
@@ -116,16 +265,27 @@ class RunLogCardStyle(val fill: Color, val outline: Color, val radius: Dp) {
 
 @Composable
 fun rememberRunLogCardStyle(): RunLogCardStyle {
-    val fill = MaterialTheme.colorScheme.surface
-    val outline = MaterialTheme.colorScheme.outline
-    val radius = MaaTheme.style.radii.card
-    return remember(fill, outline, radius) { RunLogCardStyle(fill, outline, radius) }
+    val scheme = MaterialTheme.colorScheme
+    val style = MaaTheme.style
+    val fill = cardContainerColorOf(scheme, style)
+    val border = cardBorderOf(scheme, style)
+    val radius = style.radii.card
+    return remember(fill, border, radius, scheme.outline) {
+        RunLogCardStyle(
+            fill = fill,
+            outline = scheme.outline,
+            radius = radius,
+            border = border,
+        )
+    }
 }
 
 /**
  * 任务卡的一截：首截上方留组间距，首尾两截带圆角
  *
- * 描边与 [MaaCard] 同一档；中间几截的上下边伸到项外被裁掉，同组的行之间不出横线
+ * 底色与描边统一走 [cardContainerColorOf] / [cardBorderOf]（与 [MaaCard] 同口径）：
+ * `MATERIAL_EXPRESSIVE` 在亮/暗态保持无框 tonal 分层、`PureDark` 抬升至 `surfaceContainer`，
+ * `LINEAR_STUDIO` 呈现 `1.dp` 描边；中间几截的上下边伸到项外被裁掉，同组的行之间不出横线
  */
 fun Modifier.runLogCardSegment(style: RunLogCardStyle, first: Boolean, last: Boolean): Modifier {
     val shape = when {
@@ -134,25 +294,28 @@ fun Modifier.runLogCardSegment(style: RunLogCardStyle, first: Boolean, last: Boo
         last -> style.bottom
         else -> style.middle
     }
-    return fillMaxWidth()
+    val border = style.border
+    val base = fillMaxWidth()
         .then(if (first) Modifier.padding(top = MaaDesignTokens.Spacing.sm) else Modifier)
         .clip(shape)
         .background(style.fill)
-        .drawWithCache {
-            val stroke = MaaDesignTokens.Separator.thickness.toPx()
-            val radius = style.radius.toPx()
-            val top = if (first) stroke / 2 else -radius * 2
-            val bottom = if (last) size.height - stroke / 2 else size.height + radius * 2
-            onDrawBehind {
-                drawRoundRect(
-                    color = style.outline,
-                    topLeft = Offset(stroke / 2, top),
-                    size = Size(size.width - stroke, bottom - top),
-                    cornerRadius = CornerRadius(radius - stroke / 2),
-                    style = Stroke(stroke),
-                )
-            }
+    if (border == null) return base
+    return base.drawWithCache {
+        val stroke = border.width.toPx()
+        val radius = style.radius.toPx()
+        val top = if (first) stroke / 2f else -radius * 2f
+        val bottom = if (last) size.height - stroke / 2f else size.height + radius * 2f
+        val corner = (radius - stroke / 2f).coerceAtLeast(0f)
+        onDrawBehind {
+            drawRoundRect(
+                brush = border.brush,
+                topLeft = Offset(stroke / 2f, top),
+                size = Size(size.width - stroke, bottom - top),
+                cornerRadius = CornerRadius(corner),
+                style = Stroke(stroke),
+            )
         }
+    }
 }
 
 /**

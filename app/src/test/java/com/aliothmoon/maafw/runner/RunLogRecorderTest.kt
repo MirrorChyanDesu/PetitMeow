@@ -616,6 +616,21 @@ class RunLogRecorderTest {
         assertEquals("""{"level":"fatal","message":"Failed to initialize logger"}""", exitedLine.detail)
     }
 
+    @Test
+    fun `debug mode expands in-memory ring buffer capacity while default stays 500`() = runTest(dispatcher) {
+        val runner = RecordingEventRunnerPort()
+        includeDetails = true
+        val recorder = recorder(runner)
+
+        emitAgentLines(runner, RUN_LOG_CAPACITY + 250)
+        settleRunLog()
+
+        val snapshot = recorder.runLog.value
+        assertEquals(DEBUG_RUN_LOG_CAPACITY, snapshot.capacity)
+        assertEquals(RUN_LOG_CAPACITY + 250, snapshot.all.size)
+        assertEquals(0L, snapshot.omittedRaw)
+    }
+
     private fun planOf(vararg taskNames: String) = RunPlan(
         projectName = "demo",
         projectVersion = "1",

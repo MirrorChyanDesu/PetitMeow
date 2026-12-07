@@ -43,6 +43,10 @@ class RunLogRecorder(
     private val scope: CoroutineScope,
     /** 条目时间戳与 agent 洪泛滑窗都按它算；测试要能把 agent 行错开，否则一串就踩中洪泛阈值 */
     private val clock: () -> Long = System::currentTimeMillis,
+    /** 默认单档环形缓冲上限；保持与 [RUN_LOG_CAPACITY] 一致以兼容既有调用与单测 */
+    private val maxCapacity: Int = RUN_LOG_CAPACITY,
+    /** 调试模式（[includeDetails] 为真）下的单档缓冲上限；未改 DI 接线即可自动扩容 */
+    private val debugMaxCapacity: Int = DEBUG_RUN_LOG_CAPACITY,
 ) : RunJournal {
 
     private val _runLog = MutableStateFlow(RunLogSnapshot.EMPTY)
@@ -90,8 +94,11 @@ class RunLogRecorder(
      *
      * 不逐条改 [_runLog]：那要按条复制整份列表，识别期一秒几十条就是在刷垃圾
      */
-    private val progressBuffer = ArrayDeque<RunLogEntry>(RUN_LOG_CAPACITY)
-    private val rawBuffer = ArrayDeque<RunLogEntry>(RUN_LOG_CAPACITY)
+    private val progressBuffer = ArrayDeque<RunLogEntry>(maxCapacity.coerceAtLeast(1))
+    private val rawBuffer = ArrayDeque<RunLogEntry>(maxCapacity.coerceAtLeast(1))
+
+    private fun activeCapacity(): Int =
+        (if (includeDetails()) maxOf(maxCapacity, debugMaxCapacity) else maxCapacity).coerceAtLeast(1)
 
     /** 原始行因限额丢掉的条数，「全部」档据此提示 */
     private var omittedRaw = 0L
@@ -324,12 +331,13 @@ class RunLogRecorder(
                         if (updateLiveStatus) refreshLiveStatus()
                     }
             }
+            val capacity = activeCapacity()
             synchronized(uiLock) {
                 if (entry.isEssential) {
-                    while (progressBuffer.size >= RUN_LOG_CAPACITY) progressBuffer.removeFirst()
+                    while (progressBuffer.size >= capacity) progressBuffer.removeFirst()
                     progressBuffer.addLast(entry)
                 } else {
-                    while (rawBuffer.size >= RUN_LOG_CAPACITY) {
+                    while (rawBuffer.size >= capacity) {
                         rawBuffer.removeFirst()
                         omittedRaw++
                     }
@@ -371,12 +379,14 @@ class RunLogRecorder(
     }
 
     private fun publishBuffered() {
+        val capacity = activeCapacity()
         _runLog.value = synchronized(uiLock) {
             RunLogSnapshot(
                 progress = progressBuffer.toList(),
                 all = mergeById(progressBuffer, rawBuffer),
                 omittedRaw = omittedRaw,
                 firstRawId = rawBuffer.firstOrNull()?.id,
+                capacity = capacity,
             )
         }
     }
