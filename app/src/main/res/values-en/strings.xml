@@ -1705,6 +1705,14 @@
     <string name="map_zone_default_exclude_label">Skip Zone %1$d</string>
     <string name="map_zone_tree_count">%1$d trees</string>
     <string name="map_zone_scope_woodcutting">woodcutting</string>
+    <string name="map_zone_scope_coastal_fishing">coastal fishing</string>
+    <string name="map_zone_scope_river_fishing">river fishing</string>
+    <string name="map_zone_scope_bazaar_fishing">bazaar fishing</string>
+    <string name="map_zone_scope_coastal_pickup">coastal pickup</string>
+    <string name="map_zone_scope_bug_catch">bug catch</string>
+    <string name="map_zone_scope_tongs">tongs</string>
+    <string name="map_zone_scope_npc_chat">NPC chat</string>
+    <string name="map_zone_scope_auto_navigate">auto navigate</string>
     <string name="map_zone_scope_all">all (*)</string>
     <string name="map_zone_rename_title">Rename zone</string>
     <string name="map_zone_rename_hint">Zone label</string>

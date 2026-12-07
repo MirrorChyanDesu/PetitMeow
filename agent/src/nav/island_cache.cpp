@@ -653,6 +653,7 @@ Result<bool> save_island_meta(const fs::path& path, const IslandMeta& meta) {
     obj.set("origin_px_y", meta.origin_px_y);
     obj.set("pano_w", meta.pano_w);
     obj.set("pano_h", meta.pano_h);
+    obj.set("use_spherical_unwarp", meta.use_spherical_unwarp);
     JsonValue harr = JsonValue::array();
     for (double v : meta.h_rect.m) {
         harr.push_back(JsonValue(v));
@@ -712,6 +713,9 @@ Result<IslandMeta> load_island_meta(const fs::path& path) {
     if (const auto* f = o.find("origin_px_y")) m.origin_px_y = f->as_double(0.0);
     if (const auto* f = o.find("pano_w")) m.pano_w = f->as_int(0);
     if (const auto* f = o.find("pano_h")) m.pano_h = f->as_int(0);
+    if (const auto* f = o.find("use_spherical_unwarp"); f != nullptr && f->is_bool()) {
+        m.use_spherical_unwarp = f->as_bool(false);
+    }
     if (const auto* f = o.find("updated_at")) {
         if (f->is_number()) {
             m.updated_at = f->as_int64(0);
@@ -948,9 +952,12 @@ Result<bool> save_calibration(const fs::path& path, const CalibrationData& calib
     JsonValue o = JsonValue::object();
     o.set("v_walk", calib.v_walk);
     o.set("v_sprint", calib.v_sprint);
+    o.set("v_slow_walk", calib.v_slow_walk);
     o.set("deg_per_camera_px", calib.deg_per_camera_px);
     o.set("arrow_foot_offset_px", calib.arrow_foot_offset_px);
     o.set("px_to_tile_vo", calib.px_to_tile_vo);
+    o.set("yaw_calibrated", calib.yaw_calibrated);
+    o.set("speed_calibrated", calib.speed_calibrated);
     o.set("self_player_name", calib.self_player_name);
     return atomic_write_text(path, o.dump());
 }
@@ -968,6 +975,7 @@ Result<CalibrationData> load_calibration(const fs::path& path) {
     CalibrationData c{};
     if (const auto* f = o.find("v_walk")) c.v_walk = f->as_double(c.v_walk);
     if (const auto* f = o.find("v_sprint")) c.v_sprint = f->as_double(c.v_sprint);
+    if (const auto* f = o.find("v_slow_walk")) c.v_slow_walk = f->as_double(c.v_slow_walk);
     if (const auto* f = o.find("deg_per_camera_px")) {
         c.deg_per_camera_px = f->as_double(c.deg_per_camera_px);
     }
@@ -975,6 +983,8 @@ Result<CalibrationData> load_calibration(const fs::path& path) {
         c.arrow_foot_offset_px = f->as_double(c.arrow_foot_offset_px);
     }
     if (const auto* f = o.find("px_to_tile_vo")) c.px_to_tile_vo = f->as_double(c.px_to_tile_vo);
+    if (const auto* f = o.find("yaw_calibrated")) c.yaw_calibrated = f->as_bool(c.yaw_calibrated);
+    if (const auto* f = o.find("speed_calibrated")) c.speed_calibrated = f->as_bool(c.speed_calibrated);
     if (const auto* f = o.find("self_player_name")) c.self_player_name = f->as_string_or("");
     return Result<CalibrationData>::success(std::move(c));
 }
@@ -1050,6 +1060,10 @@ Result<bool> save_minimap_state(const fs::path& path, const MinimapStateSnapshot
     JsonValue o = JsonValue::object();
     o.set("island_id", snap.island_id);
     o.set("revision", snap.revision);
+    o.set("pano_w", snap.pano_w);
+    o.set("pano_h", snap.pano_h);
+    o.set("pano_updated_at", snap.pano_updated_at);
+    o.set("phase", snap.phase.empty() ? std::string("idle") : snap.phase);
     o.set("player_x", snap.player_x);
     o.set("player_y", snap.player_y);
     o.set("player_yaw_deg", snap.player_yaw_deg);
@@ -1086,6 +1100,10 @@ Result<MinimapStateSnapshot> load_minimap_state(const fs::path& path) {
     MinimapStateSnapshot s{};
     if (const auto* f = o.find("island_id")) s.island_id = f->as_string_or("");
     if (const auto* f = o.find("revision")) s.revision = f->as_int64(0);
+    if (const auto* f = o.find("pano_w")) s.pano_w = f->as_int(0);
+    if (const auto* f = o.find("pano_h")) s.pano_h = f->as_int(0);
+    if (const auto* f = o.find("pano_updated_at")) s.pano_updated_at = f->as_int64(0);
+    if (const auto* f = o.find("phase")) s.phase = f->as_string_or("idle");
     if (const auto* f = o.find("player_x")) s.player_x = f->as_double(0.0);
     if (const auto* f = o.find("player_y")) s.player_y = f->as_double(0.0);
     if (const auto* f = o.find("player_yaw_deg")) s.player_yaw_deg = f->as_double(0.0);
@@ -1112,6 +1130,30 @@ Result<MinimapStateSnapshot> load_minimap_state(const fs::path& path) {
     }
     read_string_array(o.find("tsp_order"), s.tsp_order);
     return Result<MinimapStateSnapshot>::success(std::move(s));
+}
+
+bool is_degenerate_island_cache(const IslandMeta& meta,
+                                const std::vector<MapObject>& objects,
+                                int stitched_tiles) {
+    if (meta.pano_w < 64 || meta.pano_h < 64 || meta.grid_w <= 0 || meta.grid_h <= 0) {
+        return true;
+    }
+    int active_trees = 0;
+    for (const auto& obj : objects) {
+        if (!obj.removed && (obj.species == "fruit" || obj.species == "plain")) {
+            ++active_trees;
+        }
+    }
+    // 显式单瓦片 0 树，或磁盘加载未知瓦片数且尺寸未超过单帧视口+15px 的 0 树残图均判为退化缓存。
+    if (active_trees == 0) {
+        if (stitched_tiles == 1) {
+            return true;
+        }
+        if (stitched_tiles <= 0 && meta.pano_w <= 1295 && meta.pano_h <= 735) {
+            return true;
+        }
+    }
+    return false;
 }
 
 MinimapStateWriter::MinimapStateWriter(fs::path path, double max_hz)

@@ -34,12 +34,36 @@ object CellOverrideKind {
     val ALL: Set<String> = setOf(BLOCKED, WALKABLE)
 }
 
-/** 任务作用域与区域过滤模式常量。 */
+/** 任务作用域与区域过滤模式常量（与 C++20 `NavSession` / `route_planner.cpp` 1:1 对齐）。 */
 object MapFilterConstants {
     const val TASK_WOODCUTTING = "woodcutting"
+    const val TASK_COASTAL_FISHING = "coastal_fishing"
+    const val TASK_RIVER_FISHING = "river_fishing"
+    const val TASK_BAZAAR_FISHING = "bazaar_fishing"
+    const val TASK_COASTAL_PICKUP = "coastal_pickup"
+    const val TASK_BUG_CATCH = "bug_catch"
+    const val TASK_TONGS = "tongs"
+    const val TASK_NPC_CHAT = "npc_chat"
+    const val TASK_AUTO_NAVIGATE = "auto_navigate"
     const val TASK_ALL = "*"
     const val ZONE_MODE_INCLUDE_ONLY_IF_NONEMPTY = "include_only_if_nonempty"
     const val SCHEMA_VERSION = 1
+
+    /** 全量接入统一导航架构的标准任务标签（不含通配符 `*`）。 */
+    val ALL_NAVIGATION_TASK_TAGS: List<String> = listOf(
+        TASK_WOODCUTTING,
+        TASK_COASTAL_FISHING,
+        TASK_RIVER_FISHING,
+        TASK_BAZAAR_FISHING,
+        TASK_COASTAL_PICKUP,
+        TASK_BUG_CATCH,
+        TASK_TONGS,
+        TASK_NPC_CHAT,
+        TASK_AUTO_NAVIGATE,
+    )
+
+    /** 所有已知区域任务作用域标签（含通配符 `*`）。 */
+    val KNOWN_ZONE_TASK_TAGS: Set<String> = (ALL_NAVIGATION_TASK_TAGS + TASK_ALL).toSet()
 }
 
 /**
@@ -104,6 +128,8 @@ data class IslandMeta(
     val panoW: Int = 0,
     @SerialName("pano_h")
     val panoH: Int = 0,
+    @SerialName("use_spherical_unwarp")
+    val useSphericalUnwarp: Boolean = false,
     @SerialName("updated_at")
     val updatedAt: String = "",
 )
@@ -213,12 +239,20 @@ data class UserMapOverrides(
     val runtimeFalsePositives: List<String> = emptyList(),
 )
 
-/** 实时小地图状态快照（`minimap_state.json`，由 C++20 Agent <=12Hz 原子写出）。 */
+/** 实时小地图状态快照（`minimap_state.json`，由 C++20 Agent <=12Hz 原子写出，与 `nav_types.hpp` 1:1 对齐）。 */
 @Serializable
 data class MinimapStateSnapshot(
     @SerialName("island_id")
     val islandId: String = "",
     val revision: Long = 0L,
+    @SerialName("pano_w")
+    val panoW: Int = 0,
+    @SerialName("pano_h")
+    val panoH: Int = 0,
+    @SerialName("pano_updated_at")
+    val panoUpdatedAt: Long = 0L,
+    @SerialName("phase")
+    val phase: String = "idle",
     @SerialName("player_x")
     val playerX: Float = 0f,
     @SerialName("player_y")
@@ -235,6 +269,12 @@ data class MinimapStateSnapshot(
     val activePath: List<@Serializable(with = FloatPairAsArraySerializer::class) Pair<Float, Float>> = emptyList(),
     @SerialName("tsp_order")
     val tspOrder: List<String> = emptyList(),
+    @SerialName("targets_total")
+    val targetsTotal: Int = 0,
+    @SerialName("targets_done")
+    val targetsDone: Int = 0,
+    @SerialName("status")
+    val status: String = "idle",
     @SerialName("updated_at_ms")
     val updatedAtMs: Long = 0L,
 )
@@ -246,6 +286,8 @@ data class DailyProgress(
     val gameDay: String = "",
     @SerialName("completed_ids")
     val completedIds: Set<String> = emptySet(),
+    @SerialName("shaken_ids")
+    val shakenIds: List<String> = emptyList(),
 )
 
 /** 岛屿运动学与箭头偏移校准参数（`calibration.json`）。 */

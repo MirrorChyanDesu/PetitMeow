@@ -4,6 +4,8 @@
     "action": "Custom",
     "custom_action": "PetitIslandMapInit",
     "custom_action_param": {
+      "sweep_mode": "adaptive_ocean",
+      "use_spherical_unwarp": true,
       "grid_cols": 3,
       "grid_rows": 3,
       "overlap_ratio": 0.35,
@@ -24,6 +26,8 @@
     "custom_action": "PetitIslandMapUpdate",
     "custom_action_param": {
       "island_id": "",
+      "sweep_mode": "adaptive_ocean",
+      "use_spherical_unwarp": true,
       "grid_cols": 3,
       "grid_rows": 3,
       "overlap_ratio": 0.35,

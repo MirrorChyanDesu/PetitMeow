@@ -2,367 +2,123 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
+#include <iomanip>
 #include <map>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <vector>
 
-#include "petit/exploration_vision.hpp"
 #include "petit/json_lite.hpp"
 #include "petit/nav/homography_stitch.hpp"
 #include "petit/nav/island_cache.hpp"
 #include "petit/nav/nav_session.hpp"
 #include "petit/nav/pose_estimator.hpp"
 #include "petit/nav/route_planner.hpp"
+#include "petit/nav/spherical_stitch.hpp"
 #include "petit/nav/voxel_detector.hpp"
 #include "petit/png_loader.hpp"
 #include "petit/resource_resolver.hpp"
-#include "petit/virtual_joystick.hpp"
 #include "../task_internal.hpp"
 
 namespace petit {
 
 namespace nav {
 
-namespace {
+namespace detail {
 
-std::optional<Rect> player_mask_from_hit(const std::optional<PlayerArrowHit>& hit, int w, int h) {
-    if (!hit.has_value()) {
-        return std::nullopt;
-    }
-    const Rect& b = hit->bbox_px;
-    return Rect{b.x - 56, b.y - 56, b.w + 112, b.h + 84}.clamped(w, h);
-}
-
-std::filesystem::path resolve_optional_voxel_model(const ResourceResolver* resolver) {
-    if (resolver == nullptr) {
-        return {};
-    }
-    if (auto p = resolver->resolve_model("detect/nav/voxel_n.onnx"); p.has_value()) {
-        return *p;
-    }
-    if (auto p = resolver->resolve_model("nav/voxel_n.onnx"); p.has_value()) {
-        return *p;
-    }
-    return {};
-}
-
-// 蛇形拖扫 grid_rows x grid_cols 瓦片（假定初始位于中心格 (cols/2, rows/2)）。
-Result<std::vector<StitchTileInput>> capture_serpentine_tiles(TaskContext& ctx,
-                                                              int cols,
-                                                              int rows,
-                                                              double overlap_ratio,
-                                                              double foot_offset_px,
-                                                              std::string& io_self_name,
-                                                              Image& out_center_frame) {
-    cols = std::clamp(cols, 1, 4);
-    rows = std::clamp(rows, 1, 4);
-    const double overlap = std::clamp(overlap_ratio, 0.35, 0.80);
-    const int center_c = cols / 2;
-    const int center_r = rows / 2;
-
-    auto first = ctx.frames->capture();
-    if (!first.ok() || first.value.empty()) {
-        return Result<std::vector<StitchTileInput>>::failure("抓拍大地图中心帧失败");
-    }
-    out_center_frame = first.value;
-
-    const int fw = out_center_frame.width();
-    const int fh = out_center_frame.height();
-    const int step_x = static_cast<int>(std::lround(fw * (1.0 - overlap) * 0.5));
-    const int step_y = static_cast<int>(std::lround(fh * (1.0 - overlap) * 0.5));
-    const int cx = fw / 2;
-    const int cy = fh / 2;
-
-    auto pan_delta = [&](int dc, int dr) {
-        while (dc != 0 && !ctx.should_stop()) {
-            const int s = (dc > 0) ? 1 : -1;
-            (void)ctx.touch->swipe(cx + s * step_x, cy, cx - s * step_x, cy, 260, 0);
-            sleep_interruptible(ctx, 0.32);
-            dc -= s;
-        }
-        while (dr != 0 && !ctx.should_stop()) {
-            const int s = (dr > 0) ? 1 : -1;
-            (void)ctx.touch->swipe(cx, cy + s * step_y, cx, cy - s * step_y, 260, 0);
-            sleep_interruptible(ctx, 0.32);
-            dr -= s;
-        }
-    };
-
-    const auto name_cb = make_name_ocr_cb(ctx);
+// 与 map_sweep_calib.cpp 保持完全一致的内部契约（模块化拆分避免单文件膨胀）。
+struct SweepCaptureResult {
     std::vector<StitchTileInput> tiles;
-    tiles.reserve(static_cast<std::size_t>(cols * rows));
+    Image center_frame;
+    int eff_rows = 1;
+    int eff_cols = 1;
+    int expanded_tiles = 0;
+    std::string south_stop_reason = "fixed_grid";
+    OuterBorderLandRatios border_ratios{};
+};
 
-    if (cols == 1 && rows == 1) {
-        const auto ahit = detect_map_player_arrow(out_center_frame.view(), name_cb,
-                                                  io_self_name, foot_offset_px);
-        if (ahit.has_value() && io_self_name.empty() && !ahit->matched_name.empty()) {
-            io_self_name = ahit->matched_name;
-        }
-        tiles.push_back({out_center_frame, 0, 0, player_mask_from_hit(ahit, fw, fh)});
-        return Result<std::vector<StitchTileInput>>::success(std::move(tiles));
-    }
+Result<SweepCaptureResult> capture_fixed_serpentine_tiles(TaskContext& ctx,
+                                                          int cols,
+                                                          int rows,
+                                                          double overlap_ratio,
+                                                          double foot_offset_px,
+                                                          std::string& io_self_name);
 
-    // 先从中心格移动到左上角 (0, 0)，再蛇形遍历全岛。
-    int cur_c = center_c;
-    int cur_r = center_r;
-    pan_delta(0 - cur_c, 0 - cur_r);
-    cur_c = 0;
-    cur_r = 0;
+Result<SweepCaptureResult> capture_adaptive_ocean_tiles(TaskContext& ctx,
+                                                        int base_cols,
+                                                        int base_rows,
+                                                        double overlap_ratio,
+                                                        double foot_offset_px,
+                                                        std::string& io_self_name);
 
-    for (int r = 0; r < rows && !ctx.should_stop(); ++r) {
-        const bool rev = (r % 2) != 0;
-        for (int step_i = 0; step_i < cols && !ctx.should_stop(); ++step_i) {
-            const int c = rev ? (cols - 1 - step_i) : step_i;
-            pan_delta(c - cur_c, r - cur_r);
-            cur_c = c;
-            cur_r = r;
+Result<StitchResult> stitch_island_tiles_with_retry(const std::vector<StitchTileInput>& tiles,
+                                                    double overlap_ratio,
+                                                    double top_inset_ratio,
+                                                    bool use_spherical_unwarp,
+                                                    bool* out_used_spherical = nullptr);
 
-            auto cap = ctx.frames->capture();
-            if (!cap.ok() || cap.value.empty()) {
-                return Result<std::vector<StitchTileInput>>::failure("蛇形扫图截屏失败");
-            }
-            const auto ahit = detect_map_player_arrow(cap.value.view(), name_cb,
-                                                      io_self_name, foot_offset_px);
-            if (ahit.has_value() && io_self_name.empty() && !ahit->matched_name.empty()) {
-                io_self_name = ahit->matched_name;
-            }
-            tiles.push_back({std::move(cap.value), c, r,
-                             player_mask_from_hit(ahit, fw, fh)});
-        }
-    }
-    if (ctx.should_stop()) {
-        return Result<std::vector<StitchTileInput>>::failure("任务已停止");
-    }
-    return Result<std::vector<StitchTileInput>>::success(std::move(tiles));
-}
+void run_multi_speed_flat_calibration(TaskContext& ctx,
+                                      const WeightedTraversableGrid& grid,
+                                      const IslandMeta& meta,
+                                      const std::vector<MapObject>& obstacles,
+                                      const PlayerArrowHit& before_arrow,
+                                      CalibrationData& calib,
+                                      bool assume_min_zoom,
+                                      double grace_s,
+                                      const ImageView& pano_bgr = {});
 
-// 在刚建好的栅格上选取玩家四周直线空旷距离最长（>= 4 格）的方向执行安全短距自动标定。
-void try_safe_auto_calibration(TaskContext& ctx,
-                               const WeightedTraversableGrid& grid,
-                               const IslandMeta& meta,
-                               const PlayerArrowHit& before_arrow,
-                               CalibrationData& calib,
-                               bool assume_min_zoom,
-                               double grace_s,
-                               int pinch_steps) {
-    const Vec2d start_t = meta.px_to_tile(before_arrow.foot_px.x, before_arrow.foot_px.y);
-    const int sgx = std::clamp(static_cast<int>(std::floor(start_t.x)), 0, std::max(0, grid.width() - 1));
-    const int sgy = std::clamp(static_cast<int>(std::floor(start_t.y)), 0, std::max(0, grid.height() - 1));
-
-    static constexpr int kDx[8] = {0, 1, 1, 1, 0, -1, -1, -1};
-    static constexpr int kDy[8] = {-1, -1, 0, 1, 1, 1, 0, -1};
-    static constexpr double kYaw[8] = {0.0, 45.0, 90.0, 135.0, 180.0, -135.0, -90.0, -45.0};
-
-    int best_dir = -1;
-    int best_clear = 0;
-    for (int d = 0; d < 8; ++d) {
-        int clear = 0;
-        for (int s = 1; s <= 10; ++s) {
-            const int nx = sgx + kDx[d] * s;
-            const int ny = sgy + kDy[d] * s;
-            if (!grid.in_bounds(nx, ny) || grid.cell_cost(nx, ny) > 1.0 + 1e-6) {
-                break;
-            }
-            ++clear;
-        }
-        if (clear > best_clear) {
-            best_clear = clear;
-            best_dir = d;
-        }
-    }
-    if (best_dir < 0 || best_clear < 4) {
-        detail::emit_info(ctx, "自动标定跳过：四周无 >=4 格直线空旷通道，沿用默认标定并在线 EMA 微调");
-        return;
-    }
-
-    VirtualJoystick joy(*ctx.touch, *ctx.mapper, *ctx.clock);
-    VisualOdometry2D vo;
-    StallDetector stall(4, 1.0, 0.15);
-
-    const double move_rel_deg = angle_diff_deg(kYaw[best_dir], before_arrow.yaw_deg);
-    const double stick_angle = (-kNavPi * 0.5) + move_rel_deg * kDegToRad;
-    constexpr double kWalkSec = 1.4;
-    constexpr double kCamDx720 = 90.0;
-
-    auto prev_cap = ctx.frames->capture();
-    const int slices = 4;
-    for (int i = 0; i < slices && !ctx.should_stop(); ++i) {
-        (void)joy.step_move(stick_angle, 1.0, kWalkSec / slices, /*release_after=*/(i + 1 == slices));
-        auto cur_cap = ctx.frames->capture();
-        if (prev_cap.ok() && cur_cap.ok()) {
-            const auto obs = vo.estimate(prev_cap.value.view(), cur_cap.value.view());
-            if (stall.update(true, obs)) {
-                joy.release_all();
-                detail::emit_warn(ctx, "自动标定检测到卡墙，已丢弃本次样本并沿用默认比例尺");
-                return;
-            }
-        }
-        prev_cap = std::move(cur_cap);
-    }
-    (void)joy.drag_camera(kCamDx720, 0.0, 4, 0.02, false);
-    joy.release_all();
-
-    if (ctx.should_stop() || !open_mobile_map(ctx)) {
-        return;
-    }
-    (void)ensure_min_map_zoom(ctx, assume_min_zoom, grace_s, pinch_steps);
-    auto after_cap = ctx.frames->capture();
-    close_mobile_map(ctx);
-    if (!after_cap.ok()) {
-        return;
-    }
-
-    const auto after_arrow = detect_map_player_arrow(after_cap.value.view(),
-                                                     make_name_ocr_cb(ctx),
-                                                     calib.self_player_name,
-                                                     calib.arrow_foot_offset_px);
-    if (!after_arrow.has_value()) {
-        return;
-    }
-    const Vec2d end_t = meta.px_to_tile(after_arrow->foot_px.x, after_arrow->foot_px.y);
-    const double measured_dist = std::hypot(end_t.x - start_t.x, end_t.y - start_t.y);
-    const double expected_dist = calib.v_walk * kWalkSec;
-    const double expected_dyaw = kCamDx720 * calib.deg_per_camera_px;
-    const double measured_dyaw = angle_diff_deg(after_arrow->yaw_deg, before_arrow.yaw_deg);
-    ema_update_calibration(calib, expected_dist, measured_dist, expected_dyaw, measured_dyaw, 0.50);
-}
-
-bool check_bag_full_toast(TaskContext& ctx, const ImageView& frame) {
-    if (!ctx.ocr || !ctx.mapper || frame.empty()) {
-        return false;
-    }
-    return detail::find_ocr_roi(ctx, frame, ctx.mapper->roi("center_toast"),
-                                {"背包已满", "背包空间不足", "行囊已满"})
-        .has_value();
-}
-
-// 将新拼接全景图按 register_tile_pair(prev, cur) 返回的 (reg_dx, reg_dy) 重采样回 prev 画布坐标系：
-// 符号约定为 cur(cx, cy) 对应 prev(cx + reg_dx, cy + reg_dy)，故 prev(px, py) 采样 cur(px - reg_dx, py - reg_dy)。
-// 未被新图覆盖的边界像素保留 prev 原像素，避免边缘出现黑边伪障碍或误删边界老树。
 Image align_panorama_to_prev_frame(const ImageView& prev_bgr,
                                    const ImageView& new_bgr,
                                    double reg_dx,
-                                   double reg_dy) {
-    if (prev_bgr.empty()) {
-        return Image::from_view(new_bgr);
-    }
-    if (new_bgr.empty()) {
-        return Image::from_view(prev_bgr);
-    }
-    Image prev_owned = (prev_bgr.channels() == 3) ? Image::from_view(prev_bgr) : to_bgr24(prev_bgr);
-    Image new_owned = (new_bgr.channels() == 3) ? Image::from_view(new_bgr) : to_bgr24(new_bgr);
+                                   double reg_dy);
 
-    const int pw = prev_owned.width();
-    const int ph = prev_owned.height();
-    const int nw = new_owned.width();
-    const int nh = new_owned.height();
-    if (pw == nw && ph == nh && std::abs(reg_dx) < 1e-3 && std::abs(reg_dy) < 1e-3) {
-        return new_owned;
-    }
+} // namespace detail
 
-    Image aligned = std::move(prev_owned);
-    const float fdx = static_cast<float>(reg_dx);
-    const float fdy = static_cast<float>(reg_dy);
-    const float max_sx = static_cast<float>(nw - 1);
-    const float max_sy = static_cast<float>(nh - 1);
-    constexpr float kBlendEdgePx = 4.0f;
+namespace {
 
-    auto clamp_u8 = [](float v) -> std::uint8_t {
-        if (!std::isfinite(v) || v <= 0.0f) return 0;
-        if (v >= 255.0f) return 255;
-        return static_cast<std::uint8_t>(v + 0.5f);
-    };
+// RAII 移动端大地图关闭守卫：退出作用域必点击右上角 X (1212,46)，严禁发送 Android keyevent 4。
+struct MapCloseGuard {
+    TaskContext* ctx = nullptr;
+    bool armed = false;
 
-    for (int py = 0; py < ph; ++py) {
-        const float sy = static_cast<float>(py) - fdy;
-        if (sy < 0.0f || sy > max_sy) {
-            continue;
-        }
-        const int y0 = static_cast<int>(sy);
-        const int y1 = std::min(y0 + 1, nh - 1);
-        const float wy = sy - static_cast<float>(y0);
-        const float edge_y = std::min(sy, max_sy - sy);
-        const std::uint8_t* nr0 = new_owned.row(y0);
-        const std::uint8_t* nr1 = new_owned.row(y1);
-        std::uint8_t* dr = aligned.row(py);
-
-        for (int px = 0; px < pw; ++px) {
-            const float sx = static_cast<float>(px) - fdx;
-            if (sx < 0.0f || sx > max_sx) {
-                continue;
-            }
-            const int x0 = static_cast<int>(sx);
-            const int x1 = std::min(x0 + 1, nw - 1);
-            const float wx = sx - static_cast<float>(x0);
-            const float w00 = (1.0f - wx) * (1.0f - wy);
-            const float w10 = wx * (1.0f - wy);
-            const float w01 = (1.0f - wx) * wy;
-            const float w11 = wx * wy;
-            const std::uint8_t* p00 = nr0 + static_cast<std::size_t>(x0) * 3u;
-            const std::uint8_t* p10 = nr0 + static_cast<std::size_t>(x1) * 3u;
-            const std::uint8_t* p01 = nr1 + static_cast<std::size_t>(x0) * 3u;
-            const std::uint8_t* p11 = nr1 + static_cast<std::size_t>(x1) * 3u;
-            std::uint8_t* dp = dr + static_cast<std::size_t>(px) * 3u;
-
-            const float edge_d = std::min(edge_y, std::min(sx, max_sx - sx));
-            const float alpha = (edge_d < kBlendEdgePx) ? std::clamp((edge_d + 0.5f) / kBlendEdgePx, 0.2f, 1.0f) : 1.0f;
-            for (int k = 0; k < 3; ++k) {
-                const float nv = w00 * p00[k] + w10 * p10[k] + w01 * p01[k] + w11 * p11[k];
-                const float out_v = (alpha >= 0.999f) ? nv : (alpha * nv + (1.0f - alpha) * static_cast<float>(dp[k]));
-                dp[k] = clamp_u8(out_v);
-            }
+    explicit MapCloseGuard(TaskContext& c, bool active = true) noexcept : ctx(&c), armed(active) {}
+    void close_now() noexcept {
+        if (!armed || ctx == nullptr) return;
+        armed = false;
+        try {
+            (void)close_mobile_map(*ctx);
+        } catch (...) {
         }
     }
-    return aligned;
-}
-
-struct SweepPickupCounts {
-    int shake_clicks = 0;
-    int pickup_clicks = 0;
+    ~MapCloseGuard() noexcept { close_now(); }
+    MapCloseGuard(const MapCloseGuard&) = delete;
+    MapCloseGuard& operator=(const MapCloseGuard&) = delete;
 };
 
-SweepPickupCounts sweep_pickups(TaskContext& ctx, bool allow_shake) {
-    SweepPickupCounts counts{};
-    if (!ctx.frames || !ctx.touch || !ctx.mapper || !ctx.clock) {
-        return counts;
-    }
-    for (int i = 0; i < 4 && !ctx.should_stop(); ++i) {
-        auto cap = ctx.frames->capture();
-        if (!cap.ok()) break;
-        const auto pills = PickupDetector::detect_dark_interact_pills(cap.value.view(), *ctx.mapper);
-        bool clicked = false;
-        for (const Rect& box : pills) {
-            const auto hits = detail::ocr_roi(ctx, cap.value.view(), box);
-            const bool has_snowball = detail::find_ocr_any(hits, {"雪球"}).has_value();
-            if (has_snowball) {
-                continue;
-            }
-            const bool is_shake = allow_shake && detail::find_ocr_any(hits, {"摇树"}).has_value();
-            const bool is_pickup = detail::find_ocr_any(hits, {"拾取"}).has_value();
-            if (is_shake || is_pickup) {
-                const Point c = box.center();
-                if (ctx.touch->click(c.x, c.y)) {
-                    if (is_shake) {
-                        ++counts.shake_clicks;
-                    } else {
-                        ++counts.pickup_clicks;
-                    }
-                    clicked = true;
-                }
-                sleep_interruptible(ctx, 0.35);
-                break;
-            }
-        }
-        if (!clicked) {
-            break;
-        }
-    }
-    return counts;
+// 生成无 PII 不透明岛屿日志/METRIC 键，避免日志暴露原始星球名或昵称。
+std::string make_opaque_island_tag(std::string_view island_id) {
+    std::ostringstream oss;
+    oss << "island_" << std::hex << std::setfill('0') << std::setw(16)
+        << hash_target_key_fnv1a(island_id);
+    return oss.str();
+}
+
+std::filesystem::path resolve_optional_voxel_model(const ResourceResolver* resolver) {
+    if (resolver == nullptr) return {};
+    if (auto p = resolver->resolve_model("detect/nav/voxel_n.onnx"); p.has_value()) return *p;
+    if (auto p = resolver->resolve_model("nav/voxel_n.onnx"); p.has_value()) return *p;
+    return {};
+}
+
+std::string normalize_sweep_mode(std::string_view raw) {
+    if (raw == "fixed_grid" || raw == "fixed") return "fixed_grid";
+    return "adaptive_ocean";
 }
 
 } // namespace
@@ -370,13 +126,11 @@ SweepPickupCounts sweep_pickups(TaskContext& ctx, bool allow_shake) {
 IslandMapInitConfig IslandMapInitConfig::from_json(std::string_view json_text) {
     IslandMapInitConfig c{};
     auto parsed = parse_json(json_text);
-    if (!parsed.ok() || !parsed.value.is_object()) {
-        return c;
-    }
+    if (!parsed.ok() || !parsed.value.is_object()) return c;
     const auto& o = parsed.value;
     if (const auto* f = o.find("pi_root"); f && f->is_string()) c.pi_root = f->as_string();
-    if (const auto* f = o.find("grid_cols")) c.grid_cols = std::clamp(f->as_int(c.grid_cols), 1, 4);
-    if (const auto* f = o.find("grid_rows")) c.grid_rows = std::clamp(f->as_int(c.grid_rows), 1, 4);
+    if (const auto* f = o.find("grid_cols")) c.grid_cols = std::clamp(f->as_int(c.grid_cols), 1, 8);
+    if (const auto* f = o.find("grid_rows")) c.grid_rows = std::clamp(f->as_int(c.grid_rows), 1, 12);
     if (const auto* f = o.find("overlap_ratio")) {
         c.overlap_ratio = std::clamp(f->as_double(c.overlap_ratio), 0.35, 0.80);
     }
@@ -398,20 +152,24 @@ IslandMapInitConfig IslandMapInitConfig::from_json(std::string_view json_text) {
     if (const auto* f = o.find("fallback_island_name"); f && f->is_string() && !f->as_string().empty()) {
         c.fallback_island_name = f->as_string();
     }
+    if (const auto* f = o.find("sweep_mode"); f && f->is_string()) {
+        c.sweep_mode = normalize_sweep_mode(f->as_string());
+    }
+    if (const auto* f = o.find("use_spherical_unwarp")) {
+        c.use_spherical_unwarp = f->as_bool(c.use_spherical_unwarp);
+    }
     return c;
 }
 
 IslandMapUpdateConfig IslandMapUpdateConfig::from_json(std::string_view json_text) {
     IslandMapUpdateConfig c{};
     auto parsed = parse_json(json_text);
-    if (!parsed.ok() || !parsed.value.is_object()) {
-        return c;
-    }
+    if (!parsed.ok() || !parsed.value.is_object()) return c;
     const auto& o = parsed.value;
     if (const auto* f = o.find("pi_root"); f && f->is_string()) c.pi_root = f->as_string();
     if (const auto* f = o.find("island_id"); f && f->is_string()) c.island_id = f->as_string();
-    if (const auto* f = o.find("grid_cols")) c.grid_cols = std::clamp(f->as_int(c.grid_cols), 1, 4);
-    if (const auto* f = o.find("grid_rows")) c.grid_rows = std::clamp(f->as_int(c.grid_rows), 1, 4);
+    if (const auto* f = o.find("grid_cols")) c.grid_cols = std::clamp(f->as_int(c.grid_cols), 1, 8);
+    if (const auto* f = o.find("grid_rows")) c.grid_rows = std::clamp(f->as_int(c.grid_rows), 1, 12);
     if (const auto* f = o.find("overlap_ratio")) {
         c.overlap_ratio = std::clamp(f->as_double(c.overlap_ratio), 0.35, 0.80);
     }
@@ -429,15 +187,19 @@ IslandMapUpdateConfig IslandMapUpdateConfig::from_json(std::string_view json_tex
         c.manual_zoom_grace_s = std::clamp(f->as_double(c.manual_zoom_grace_s), 0.0, 30.0);
     }
     if (const auto* f = o.find("pinch_steps")) c.pinch_steps = std::clamp(f->as_int(c.pinch_steps), 3, 16);
+    if (const auto* f = o.find("sweep_mode"); f && f->is_string()) {
+        c.sweep_mode = normalize_sweep_mode(f->as_string());
+    }
+    if (const auto* f = o.find("use_spherical_unwarp")) {
+        c.use_spherical_unwarp = f->as_bool(c.use_spherical_unwarp);
+    }
     return c;
 }
 
 AutoWoodcuttingConfig AutoWoodcuttingConfig::from_json(std::string_view json_text) {
     AutoWoodcuttingConfig c{};
     auto parsed = parse_json(json_text);
-    if (!parsed.ok() || !parsed.value.is_object()) {
-        return c;
-    }
+    if (!parsed.ok() || !parsed.value.is_object()) return c;
     const auto& o = parsed.value;
     if (const auto* f = o.find("pi_root"); f && f->is_string()) c.pi_root = f->as_string();
     if (const auto* f = o.find("island_id"); f && f->is_string()) c.island_id = f->as_string();
@@ -492,61 +254,78 @@ bool run_island_map_init(TaskContext& ctx) {
 bool run_island_map_init(TaskContext& ctx, const nav::IslandMapInitConfig& cfg) {
     using namespace nav;
     if (!ctx.frames || !ctx.touch || !ctx.clock || !ctx.mapper) {
-        detail::emit_err(ctx, "岛屿地图初始化失败：TaskContext 缺少核心依赖");
+        petit::detail::emit_err(ctx, "岛屿地图初始化失败：TaskContext 缺少核心依赖");
         return false;
     }
     const double t0 = ctx.clock->now_s();
-    detail::emit_info(ctx, "开始岛屿地图初始化/重建：打开大地图并切换至最小缩放");
+    const std::string sweep_mode = normalize_sweep_mode(cfg.sweep_mode);
+    petit::detail::emit_info(ctx, "开始岛屿地图初始化/重建（模式=" + sweep_mode + "）：打开大地图并切至最小缩放");
 
     if (!open_mobile_map(ctx)) {
-        detail::emit_err(ctx, "打开移动端大地图失败或已停止");
+        petit::detail::emit_err(ctx, "打开移动端大地图失败或已停止");
         return false;
     }
+    MapCloseGuard close_guard(ctx, true);
+
     if (!ensure_min_map_zoom(ctx, cfg.assume_min_zoom, cfg.manual_zoom_grace_s, cfg.pinch_steps)) {
-        close_mobile_map(ctx);
-        detail::emit_warn(ctx, "地图缩放阶段已中止");
+        petit::detail::emit_warn(ctx, "地图缩放阶段已中止");
         return false;
     }
 
     CalibrationData calib{};
-    Image center_frame;
-    auto tiles_res = capture_serpentine_tiles(ctx, cfg.grid_cols, cfg.grid_rows,
-                                              cfg.overlap_ratio, calib.arrow_foot_offset_px,
-                                              calib.self_player_name, center_frame);
-    if (!tiles_res.ok()) {
-        close_mobile_map(ctx);
-        detail::emit_err(ctx, "扫图失败：" + tiles_res.error);
+    sanitize_calibration(calib);
+    auto sweep_res = (sweep_mode == "fixed_grid")
+                         ? nav::detail::capture_fixed_serpentine_tiles(ctx, cfg.grid_cols, cfg.grid_rows,
+                                                                       cfg.overlap_ratio, calib.arrow_foot_offset_px,
+                                                                       calib.self_player_name)
+                         : nav::detail::capture_adaptive_ocean_tiles(ctx, cfg.grid_cols, cfg.grid_rows,
+                                                                     cfg.overlap_ratio, calib.arrow_foot_offset_px,
+                                                                     calib.self_player_name);
+    if (!sweep_res.ok()) {
+        petit::detail::emit_err(ctx, "扫图失败：" + sweep_res.error);
         return false;
     }
 
+    const Image& center_frame = sweep_res.value.center_frame;
     const std::string planet_name = ocr_planet_name(ctx, center_frame.view(), cfg.fallback_island_name);
     const std::string dhash_hex = dhash64_to_hex(compute_dhash64(center_frame.view()));
-    const std::string island_id = make_island_id(planet_name, dhash_hex);
+    const std::string fp_id = make_island_id(planet_name, dhash_hex);
     const std::filesystem::path pi_root = resolve_pi_root(ctx, cfg.pi_root);
+
+    // 优先高通边缘/外观复用同岛既有目录（防换季/改建产生重复岛屿目录并丢失用户框选）。
+    std::string island_id = fp_id;
+    if (const auto reused = locate_cached_island(pi_root, {}, fp_id, center_frame.view(), 0.78, planet_name);
+        reused.has_value()) {
+        island_id = reused->first;
+    }
     auto dir_res = island_dir_path(pi_root, island_id);
     if (!dir_res.ok()) {
-        close_mobile_map(ctx);
-        detail::emit_err(ctx, dir_res.error);
+        petit::detail::emit_err(ctx, dir_res.error);
         return false;
     }
     const std::filesystem::path island_dir = dir_res.value;
 
-    const auto center_arrow = detect_map_player_arrow(center_frame.view(),
-                                                      make_name_ocr_cb(ctx),
-                                                      calib.self_player_name,
-                                                      calib.arrow_foot_offset_px);
+    std::optional<PlayerArrowHit> center_arrow;
+    {
+        const auto loc = locate_player_adaptive(center_frame.view(), make_name_ocr_cb(ctx), make_full_ocr_cb(ctx),
+                                                calib.self_player_name, planet_name, calib.arrow_foot_offset_px);
+        if (loc.found) {
+            if (calib.self_player_name.empty() && !loc.player.matched_name.empty()) {
+                calib.self_player_name = loc.player.matched_name;
+            }
+            center_arrow = loc.player;
+            center_arrow->matched_name.clear();
+        }
+    }
 
-    StitchConfig scfg{};
-    scfg.h_rect = default_mobile_map_homography(center_frame.width(), center_frame.height(),
-                                                cfg.top_inset_ratio);
-    scfg.apply_rectify = (cfg.top_inset_ratio > 1e-6);
-    scfg.expected_overlap_ratio = cfg.overlap_ratio;
-    scfg.min_pair_ncc = 0.25;
+    // 扫图与中心定位完成后立刻关闭地图浮层，再执行离线拼接、对象检测与多速度平地标定。
+    close_guard.close_now();
 
-    auto stitch_res = stitch_panorama_serpentine(tiles_res.value, scfg);
-    close_mobile_map(ctx);
+    bool used_spherical = false;
+    auto stitch_res = nav::detail::stitch_island_tiles_with_retry(
+        sweep_res.value.tiles, cfg.overlap_ratio, cfg.top_inset_ratio, cfg.use_spherical_unwarp, &used_spherical);
     if (!stitch_res.ok()) {
-        detail::emit_err(ctx, "全景拼接失败（已拒绝覆盖旧缓存）：" + stitch_res.error);
+        petit::detail::emit_err(ctx, "全景拼接失败（已拒绝覆盖旧缓存）：" + stitch_res.error);
         return false;
     }
 
@@ -559,20 +338,32 @@ bool run_island_map_init(TaskContext& ctx, const nav::IslandMapInitConfig& cfg) 
     meta.origin_px_y = 0.0;
     meta.pano_w = stitch_res.value.panorama_bgr.width();
     meta.pano_h = stitch_res.value.panorama_bgr.height();
+    meta.use_spherical_unwarp = used_spherical;
     meta.grid_w = std::max(1, static_cast<int>(std::ceil(meta.pano_w / meta.tile_size_px)));
     meta.grid_h = std::max(1, static_cast<int>(std::ceil(meta.pano_h / meta.tile_size_px)));
-    meta.h_rect = scfg.h_rect;
+    meta.h_rect = default_mobile_map_homography(center_frame.width(), center_frame.height(), cfg.top_inset_ratio);
     meta.updated_at = current_epoch_sec();
+
+    // 将单帧屏幕像素中心玩家位姿统一投影配准到刚建好的全景画布坐标系，再供标定与 minimap_state 使用。
+    if (center_arrow.has_value()) {
+        center_arrow = project_map_hit_to_pano_px(
+            center_frame.view(), *center_arrow, stitch_res.value.panorama_bgr.view(), meta);
+    }
 
     const auto detector = make_voxel_object_detector(resolve_optional_voxel_model(ctx.resolver));
     auto det_res = detector.detect(stitch_res.value.panorama_bgr.view(), meta);
     if (!det_res.ok()) {
-        detail::emit_err(ctx, "体素对象检测失败：" + det_res.error);
+        petit::detail::emit_err(ctx, "体素对象检测失败：" + det_res.error);
+        return false;
+    }
+
+    auto objects = std::move(det_res.value.objects);
+    if (is_degenerate_island_cache(meta, objects, stitch_res.value.stitched_count)) {
+        petit::detail::emit_err(ctx, "检测到退化单帧残图（零树木或异常尺寸），已拒绝覆盖岛屿缓存");
         return false;
     }
 
     WeightedTraversableGrid wgrid(det_res.value.grid);
-    auto objects = std::move(det_res.value.objects);
     int tree_count = 0;
     int fruit_count = 0;
     for (auto& obj : objects) {
@@ -588,9 +379,11 @@ bool run_island_map_init(TaskContext& ctx, const nav::IslandMapInitConfig& cfg) 
     }
 
     if (cfg.run_auto_calibration && center_arrow.has_value() && !ctx.should_stop()) {
-        try_safe_auto_calibration(ctx, wgrid, meta, *center_arrow, calib,
-                                  cfg.assume_min_zoom, cfg.manual_zoom_grace_s, cfg.pinch_steps);
+        nav::detail::run_multi_speed_flat_calibration(ctx, wgrid, meta, objects, *center_arrow, calib,
+                                                      cfg.assume_min_zoom, cfg.manual_zoom_grace_s,
+                                                      stitch_res.value.panorama_bgr.view());
     }
+    sanitize_calibration(calib);
 
     UserMapOverrides ov{};
     ov.schema_version = 1;
@@ -605,13 +398,14 @@ bool run_island_map_init(TaskContext& ctx, const nav::IslandMapInitConfig& cfg) 
     }
 
     auto sp = save_png_file(island_dir / "pano_rect.png", stitch_res.value.panorama_bgr.view());
+    (void)save_png_file(island_dir / "center_thumb.png", center_frame.view());
     auto sm = save_island_meta(island_dir / "pano_meta.json", meta);
     auto sg = save_grid_bin(island_dir / "grid.bin", wgrid.data(), true);
     auto so = save_map_objects(island_dir / "objects.json", objects);
     auto sc = save_calibration(island_dir / "calibration.json", calib);
     auto su = save_user_overrides(island_dir / "user_overrides.json", ov);
     if (!sp.ok() || !sm.ok() || !sg.ok() || !so.ok() || !sc.ok() || !su.ok()) {
-        detail::emit_err(ctx, "写入岛屿缓存文件失败");
+        petit::detail::emit_err(ctx, "写入岛屿缓存文件失败");
         return false;
     }
 
@@ -619,6 +413,11 @@ bool run_island_map_init(TaskContext& ctx, const nav::IslandMapInitConfig& cfg) 
     snap.island_id = island_id;
     snap.revision = ov.revision;
     snap.targets_total = tree_count;
+    snap.targets_done = 0;
+    snap.pano_w = meta.pano_w;
+    snap.pano_h = meta.pano_h;
+    snap.pano_updated_at = meta.updated_at;
+    snap.phase = "ready";
     snap.status = "ready";
     snap.updated_at_ms = current_epoch_ms();
     if (center_arrow.has_value()) {
@@ -629,15 +428,18 @@ bool run_island_map_init(TaskContext& ctx, const nav::IslandMapInitConfig& cfg) 
     }
     (void)save_minimap_state(island_dir / "minimap_state.json", snap);
 
+    const std::string opaque_tag = make_opaque_island_tag(island_id);
     const double elapsed = std::max(1e-3, ctx.clock->now_s() - t0);
-    emit_nav_metric(ctx, island_id, ov.revision, tree_count, 0,
+    emit_nav_metric(ctx, opaque_tag, ov.revision, tree_count, 0,
                     static_cast<int>(ov.include_zones.size() + ov.exclude_zones.size()),
                     0.15, 1, static_cast<double>(stitch_res.value.stitched_count) / elapsed);
-    detail::emit_ok(ctx, "岛屿地图初始化完成：id=" + island_id +
-                             "，尺寸 " + std::to_string(meta.pano_w) + "x" + std::to_string(meta.pano_h) +
-                             "，树木 " + std::to_string(tree_count) + "（果树 " +
-                             std::to_string(fruit_count) + "），平均 NCC=" +
-                             std::to_string(stitch_res.value.mean_pair_ncc));
+    petit::detail::emit_ok(ctx, "岛屿地图初始化完成：key=" + opaque_tag +
+                                    "，网格 " + std::to_string(sweep_res.value.eff_rows) + "x" +
+                                    std::to_string(sweep_res.value.eff_cols) +
+                                    "，尺寸 " + std::to_string(meta.pano_w) + "x" + std::to_string(meta.pano_h) +
+                                    "，树木 " + std::to_string(tree_count) + "（果树 " +
+                                    std::to_string(fruit_count) + "），平均 NCC=" +
+                                    std::to_string(stitch_res.value.mean_pair_ncc));
     return true;
 }
 
@@ -648,44 +450,51 @@ bool run_island_map_update(TaskContext& ctx) {
 bool run_island_map_update(TaskContext& ctx, const nav::IslandMapUpdateConfig& cfg) {
     using namespace nav;
     if (!ctx.frames || !ctx.touch || !ctx.clock || !ctx.mapper) {
-        detail::emit_err(ctx, "岛屿地图更新失败：TaskContext 缺少核心依赖");
+        petit::detail::emit_err(ctx, "岛屿地图更新失败：TaskContext 缺少核心依赖");
         return false;
     }
     const double t0 = ctx.clock->now_s();
     const std::filesystem::path pi_root = resolve_pi_root(ctx, cfg.pi_root);
+    const std::string sweep_mode = normalize_sweep_mode(cfg.sweep_mode);
 
     if (!open_mobile_map(ctx)) {
-        detail::emit_err(ctx, "打开移动端大地图失败或已停止");
+        petit::detail::emit_err(ctx, "打开移动端大地图失败或已停止");
         return false;
     }
+    MapCloseGuard close_guard(ctx, true);
+
     if (!ensure_min_map_zoom(ctx, cfg.assume_min_zoom, cfg.manual_zoom_grace_s, cfg.pinch_steps)) {
-        close_mobile_map(ctx);
         return false;
     }
 
     CalibrationData calib{};
-    Image center_frame;
-    auto tiles_res = capture_serpentine_tiles(ctx, cfg.grid_cols, cfg.grid_rows,
-                                              cfg.overlap_ratio, calib.arrow_foot_offset_px,
-                                              calib.self_player_name, center_frame);
-    close_mobile_map(ctx);
-    if (!tiles_res.ok()) {
-        detail::emit_err(ctx, "增量扫图失败：" + tiles_res.error);
+    auto sweep_res = (sweep_mode == "fixed_grid")
+                         ? nav::detail::capture_fixed_serpentine_tiles(ctx, cfg.grid_cols, cfg.grid_rows,
+                                                                       cfg.overlap_ratio, calib.arrow_foot_offset_px,
+                                                                       calib.self_player_name)
+                         : nav::detail::capture_adaptive_ocean_tiles(ctx, cfg.grid_cols, cfg.grid_rows,
+                                                                     cfg.overlap_ratio, calib.arrow_foot_offset_px,
+                                                                     calib.self_player_name);
+    close_guard.close_now();
+    if (!sweep_res.ok()) {
+        petit::detail::emit_err(ctx, "增量扫图失败：" + sweep_res.error);
         return false;
     }
 
+    const Image& center_frame = sweep_res.value.center_frame;
     const std::string planet_name = ocr_planet_name(ctx, center_frame.view(), "island");
     const std::string dhash_hex = dhash64_to_hex(compute_dhash64(center_frame.view()));
     const std::string fp_id = make_island_id(planet_name, dhash_hex);
-    const auto matched = locate_cached_island(pi_root, cfg.island_id, fp_id, center_frame.view(), 0.78);
+    const auto matched = locate_cached_island(pi_root, cfg.island_id, fp_id,
+                                              center_frame.view(), 0.78, planet_name);
     if (!matched.has_value()) {
-        detail::emit_err(ctx, "未找到可更新的岛屿缓存，请先执行 PetitIslandMapInit");
+        petit::detail::emit_err(ctx, "未找到可更新的岛屿缓存，请先执行 PetitIslandMapInit");
         return false;
     }
     const std::string island_id = matched->first;
     auto dir_res = island_dir_path(pi_root, island_id);
     if (!dir_res.ok()) {
-        detail::emit_err(ctx, dir_res.error);
+        petit::detail::emit_err(ctx, dir_res.error);
         return false;
     }
     const std::filesystem::path island_dir = dir_res.value;
@@ -694,33 +503,36 @@ bool run_island_map_update(TaskContext& ctx, const nav::IslandMapUpdateConfig& c
     auto prev_objs_res = load_map_objects(island_dir / "objects.json");
     const double tile_px = prev_meta_res.ok() ? prev_meta_res.value.tile_size_px : cfg.tile_size_px;
 
-    StitchConfig scfg{};
-    scfg.h_rect = default_mobile_map_homography(center_frame.width(), center_frame.height(),
-                                                cfg.top_inset_ratio);
-    scfg.apply_rectify = (cfg.top_inset_ratio > 1e-6);
-    scfg.expected_overlap_ratio = cfg.overlap_ratio;
-    scfg.min_pair_ncc = 0.25;
-    auto stitch_res = stitch_panorama_serpentine(tiles_res.value, scfg);
+    bool used_spherical = false;
+    auto stitch_res = nav::detail::stitch_island_tiles_with_retry(
+        sweep_res.value.tiles, cfg.overlap_ratio, cfg.top_inset_ratio, cfg.use_spherical_unwarp, &used_spherical);
     if (!stitch_res.ok()) {
-        detail::emit_err(ctx, "增量拼接失败（旧缓存完好未覆盖）：" + stitch_res.error);
+        petit::detail::emit_err(ctx, "增量拼接失败（旧缓存完好未覆盖）：" + stitch_res.error);
         return false;
     }
 
-    // 与旧全景配准并将新全景重采样回旧画布坐标系，确保 pano_rect.png / grid.bin / objects.json /
-    // select_approach_xy 与既有 user_overrides.json 始终共享同一像素与 tile 原点（零坐标系撕裂）。
+    // 与旧全景配准并将新全景重采样回旧画布坐标系，确保与既有 user_overrides.json 零坐标系撕裂；
+    // 初始局部配准失败时先以同态高通全图粗搜重试 1 次，若仍失败则拒绝覆盖旧缓存。
     Image aligned_pano = std::move(stitch_res.value.panorama_bgr);
     bool aligned_to_prev = false;
     if (auto prev_pano = load_png_file(island_dir / "pano_rect.png"); prev_pano.ok() && !prev_pano.value.empty()) {
         const int search_rad = std::clamp(static_cast<int>(std::ceil(tile_px * 1.25)), 24, 64);
-        const auto reg = register_tile_pair(prev_pano.value.view(),
-                                            aligned_pano.view(),
-                                            {0.0, 0.0}, search_rad);
-        if (reg.ok && reg.ncc >= 0.35 && tile_px > 1e-6) {
-            aligned_pano = align_panorama_to_prev_frame(prev_pano.value.view(),
-                                                        aligned_pano.view(),
-                                                        reg.dx, reg.dy);
-            aligned_to_prev = true;
+        auto reg = register_tile_pair(prev_pano.value.view(), aligned_pano.view(), {0.0, 0.0}, search_rad);
+        if (!reg.ok || reg.ncc < 0.35) {
+            if (const auto coarse = estimate_coarse_highpass_shift(prev_pano.value.view(), aligned_pano.view());
+                coarse.has_value()) {
+                reg = register_tile_pair(prev_pano.value.view(), aligned_pano.view(), *coarse, search_rad);
+            }
         }
+        if (!reg.ok || reg.ncc < 0.35 || tile_px <= 1e-6) {
+            petit::detail::emit_err(
+                ctx, "增量更新与旧全景配准失败（NCC=" + std::to_string(reg.ncc) +
+                         "，已拒绝覆盖旧缓存以保护既有 user_overrides 坐标系）");
+            return false;
+        }
+        aligned_pano = nav::detail::align_panorama_to_prev_frame(
+            prev_pano.value.view(), aligned_pano.view(), reg.dx, reg.dy);
+        aligned_to_prev = true;
     }
 
     IslandMeta meta = prev_meta_res.ok() ? prev_meta_res.value : IslandMeta{};
@@ -729,6 +541,9 @@ bool run_island_map_update(TaskContext& ctx, const nav::IslandMapUpdateConfig& c
     meta.tile_size_px = tile_px;
     meta.pano_w = aligned_pano.width();
     meta.pano_h = aligned_pano.height();
+    if (!aligned_to_prev) {
+        meta.use_spherical_unwarp = used_spherical;
+    }
     if (!aligned_to_prev || meta.grid_w <= 0 || meta.grid_h <= 0) {
         meta.grid_w = std::max(1, static_cast<int>(std::ceil(meta.pano_w / tile_px)));
         meta.grid_h = std::max(1, static_cast<int>(std::ceil(meta.pano_h / tile_px)));
@@ -738,16 +553,16 @@ bool run_island_map_update(TaskContext& ctx, const nav::IslandMapUpdateConfig& c
     const auto detector = make_voxel_object_detector(resolve_optional_voxel_model(ctx.resolver));
     auto det_res = detector.detect(aligned_pano.view(), meta);
     if (!det_res.ok()) {
-        detail::emit_err(ctx, "增量对象检测失败：" + det_res.error);
+        petit::detail::emit_err(ctx, "增量对象检测失败：" + det_res.error);
         return false;
     }
 
-    const std::vector<MapObject> prev_objs = prev_objs_res.ok()
-                                                 ? prev_objs_res.value
-                                                 : std::vector<MapObject>{};
-    // aligned_pano 已对齐至 prev_pano 坐标系，直接以 {0, 0} 偏移增量合并对象。
-    auto merged = merge_incremental_objects(prev_objs, det_res.value.objects,
-                                            {0.0, 0.0}, cfg.fruit_match_radius_tiles);
+    const std::vector<MapObject> prev_objs = prev_objs_res.ok() ? prev_objs_res.value : std::vector<MapObject>{};
+    auto merged = merge_incremental_objects(prev_objs, det_res.value.objects, {0.0, 0.0}, cfg.fruit_match_radius_tiles);
+    if (is_degenerate_island_cache(meta, merged, stitch_res.value.stitched_count)) {
+        petit::detail::emit_err(ctx, "增量更新检测到退化残图，已拒绝覆盖旧缓存");
+        return false;
+    }
 
     WeightedTraversableGrid wgrid(det_res.value.grid);
     int active_trees = 0;
@@ -755,9 +570,7 @@ bool run_island_map_update(TaskContext& ctx, const nav::IslandMapUpdateConfig& c
     for (auto& obj : merged) {
         if (!obj.removed && (obj.species == "fruit" || obj.species == "plain")) {
             ++active_trees;
-            if (obj.species == "fruit" && !obj.has_fruit_now) {
-                ++preserved_shaken_fruits;
-            }
+            if (obj.species == "fruit" && !obj.has_fruit_now) ++preserved_shaken_fruits;
             if (const auto spot = select_approach_xy(wgrid, obj); spot.has_value()) {
                 obj.approach_x = spot->x;
                 obj.approach_y = spot->y;
@@ -768,11 +581,12 @@ bool run_island_map_update(TaskContext& ctx, const nav::IslandMapUpdateConfig& c
 
     // 保留已有 user_overrides.json 与 calibration.json，绝不覆盖用户手动排除/框选！
     auto sp = save_png_file(island_dir / "pano_rect.png", aligned_pano.view());
+    (void)save_png_file(island_dir / "center_thumb.png", center_frame.view());
     auto sm = save_island_meta(island_dir / "pano_meta.json", meta);
     auto sg = save_grid_bin(island_dir / "grid.bin", wgrid.data(), true);
     auto so = save_map_objects(island_dir / "objects.json", merged);
     if (!sp.ok() || !sm.ok() || !sg.ok() || !so.ok()) {
-        detail::emit_err(ctx, "增量更新写盘失败");
+        petit::detail::emit_err(ctx, "增量更新写盘失败");
         return false;
     }
 
@@ -782,447 +596,27 @@ bool run_island_map_update(TaskContext& ctx, const nav::IslandMapUpdateConfig& c
         rev = ov.value.revision;
         zones = static_cast<int>(ov.value.include_zones.size() + ov.value.exclude_zones.size());
     }
+
+    // 立即发布 phase="ready" + 新 pano_updated_at，触发 Android PanoCacheTracker 热重载全景。
+    MinimapStateSnapshot snap{};
+    snap.island_id = island_id;
+    snap.revision = rev;
+    snap.targets_total = active_trees;
+    snap.pano_w = meta.pano_w;
+    snap.pano_h = meta.pano_h;
+    snap.pano_updated_at = meta.updated_at;
+    snap.phase = "ready";
+    snap.status = "ready";
+    snap.updated_at_ms = current_epoch_ms();
+    (void)save_minimap_state(island_dir / "minimap_state.json", snap);
+
+    const std::string opaque_tag = make_opaque_island_tag(island_id);
     const double elapsed = std::max(1e-3, ctx.clock->now_s() - t0);
-    emit_nav_metric(ctx, island_id, rev, active_trees, 0, zones, 0.15, 1,
+    emit_nav_metric(ctx, opaque_tag, rev, active_trees, 0, zones, 0.15, 1,
                     static_cast<double>(stitch_res.value.stitched_count) / elapsed);
-    detail::emit_ok(ctx, "岛屿地图更新完成：id=" + island_id + "，有效树木 " +
-                             std::to_string(active_trees) + "，保留已摇果树 " +
-                             std::to_string(preserved_shaken_fruits) + " 棵（用户框选/排除已完好保留）");
-    return true;
-}
-
-bool run_auto_woodcutting(TaskContext& ctx) {
-    return run_auto_woodcutting(ctx, nav::AutoWoodcuttingConfig{});
-}
-
-bool run_auto_woodcutting(TaskContext& ctx, const nav::AutoWoodcuttingConfig& cfg) {
-    using namespace nav;
-    if (!ctx.frames || !ctx.touch || !ctx.clock || !ctx.mapper) {
-        detail::emit_err(ctx, "自动砍树失败：TaskContext 缺少核心依赖");
-        return false;
-    }
-
-    const double run_t0 = ctx.clock->now_s();
-    const double run_deadline = run_t0 + cfg.max_total_minutes * 60.0;
-    const std::filesystem::path pi_root = resolve_pi_root(ctx, cfg.pi_root);
-
-    std::string island_id = cfg.island_id;
-    std::optional<PlayerArrowHit> init_arrow;
-    int reprobes = 0;
-
-    // 1. 启动开图识别当前岛屿指纹（若未显式指定或需要初始定位）。
-    if (open_mobile_map(ctx)) {
-        (void)ensure_min_map_zoom(ctx, cfg.assume_min_zoom, cfg.manual_zoom_grace_s, 5);
-        auto map_cap = ctx.frames->capture();
-        close_mobile_map(ctx);
-        if (map_cap.ok() && !map_cap.value.empty()) {
-            ++reprobes;
-            const std::string name = ocr_planet_name(ctx, map_cap.value.view(), "island");
-            const std::string dh = dhash64_to_hex(compute_dhash64(map_cap.value.view()));
-            const std::string fp = make_island_id(name, dh);
-            const auto found = locate_cached_island(pi_root, island_id, fp,
-                                                    map_cap.value.view(), cfg.match_ncc_thresh);
-            if (found.has_value()) {
-                island_id = found->first;
-                if (found->second < cfg.low_ncc_warn_thresh) {
-                    detail::emit_warn(ctx, "当前中心帧与缓存 NCC=" + std::to_string(found->second) +
-                                               " 低于阈值（疑似改建或换季）");
-                    if (cfg.auto_update_on_low_ncc) {
-                        IslandMapUpdateConfig ucfg{};
-                        ucfg.pi_root = pi_root;
-                        ucfg.island_id = island_id;
-                        ucfg.assume_min_zoom = cfg.assume_min_zoom;
-                        ucfg.manual_zoom_grace_s = cfg.manual_zoom_grace_s;
-                        (void)run_island_map_update(ctx, ucfg);
-                    }
-                }
-            } else if (cfg.auto_init_if_missing) {
-                detail::emit_info(ctx, "未命中当前岛屿缓存，自动触发 PetitIslandMapInit");
-                IslandMapInitConfig icfg{};
-                icfg.pi_root = pi_root;
-                icfg.assume_min_zoom = cfg.assume_min_zoom;
-                icfg.manual_zoom_grace_s = cfg.manual_zoom_grace_s;
-                if (!run_island_map_init(ctx, icfg)) {
-                    return false;
-                }
-                island_id = fp;
-            } else {
-                detail::emit_err(ctx, "未找到岛屿缓存且 auto_init_if_missing=false");
-                return false;
-            }
-            init_arrow = detect_map_player_arrow(map_cap.value.view(), make_name_ocr_cb(ctx));
-        }
-    }
-
-    auto dir_res = island_dir_path(pi_root, island_id);
-    if (!dir_res.ok()) {
-        detail::emit_err(ctx, "自动砍树：无法定位合法岛屿缓存目录");
-        return false;
-    }
-    const std::filesystem::path island_dir = dir_res.value;
-
-    auto meta_res = load_island_meta(island_dir / "pano_meta.json");
-    auto grid_res = load_grid_bin(island_dir / "grid.bin");
-    auto objs_res = load_map_objects(island_dir / "objects.json");
-    if (!meta_res.ok() || !grid_res.ok() || !objs_res.ok()) {
-        detail::emit_err(ctx, "加载岛屿缓存失败（缺少 pano_meta / grid.bin / objects.json）");
-        return false;
-    }
-    const IslandMeta meta = std::move(meta_res.value);
-    const GridData base_grid = std::move(grid_res.value);
-    const std::vector<MapObject> base_objects = std::move(objs_res.value);
-
-    CalibrationData calib{};
-    if (auto cr = load_calibration(island_dir / "calibration.json"); cr.ok()) {
-        calib = std::move(cr.value);
-    }
-
-    UserMapOverrides overrides{};
-    overrides.island_id = island_id;
-    std::int64_t override_rev = 0;
-    if (auto ovr = load_user_overrides(island_dir / "user_overrides.json"); ovr.ok()) {
-        overrides = std::move(ovr.value);
-        override_rev = overrides.revision;
-    }
-
-    const std::int64_t epoch_now =
-        (cfg.now_epoch_sec_override > 0) ? cfg.now_epoch_sec_override : current_epoch_sec();
-    const std::string game_day = compute_game_day_key_utc8(epoch_now);
-    DailyProgress progress{};
-    progress.game_day = game_day;
-    if (!cfg.reset_daily_progress) {
-        if (auto pr = load_daily_progress(island_dir / "daily_progress.json", game_day); pr.ok()) {
-            progress = std::move(pr.value);
-        }
-    }
-    std::set<std::string> completed_set(progress.completed_ids.begin(), progress.completed_ids.end());
-
-    WeightedTraversableGrid grid(base_grid);
-    grid.apply_cell_overrides(overrides.cell_overrides);
-
-    PoseEstimator2D pose;
-    if (init_arrow.has_value()) {
-        const Vec2d p = meta.px_to_tile(init_arrow->foot_px.x, init_arrow->foot_px.y);
-        pose.reset(p.x, p.y, init_arrow->yaw_deg, 0.15, 3.0);
-    } else {
-        pose.reset(meta.grid_w * 0.5, meta.grid_h * 0.5, 0.0, 0.8, 12.0);
-    }
-
-    ReprobePolicy reprobe_policy(cfg.targets_per_reprobe, cfg.sigma_reprobe_thresh, 2);
-    VisualOdometry2D vo;
-    StallDetector stall(5, 1.2, 0.15);
-    VirtualJoystick joy(*ctx.touch, *ctx.mapper, *ctx.clock);
-    MinimapStateWriter state_writer(island_dir / "minimap_state.json", kDefaultMinimapMaxHz);
-
-    auto recompute_plan = [&](TargetFilterResult& out_filt, TspPlanResult& out_tsp) {
-        out_filt = filter_targets_with_overrides(base_objects, overrides, "woodcutting",
-                                                 completed_set, cfg.species_mode);
-        const int remain_cap = (cfg.max_trees > 0) ? std::max(0, cfg.max_trees) : 0;
-        out_tsp = plan_partitioned_tsp(grid, {pose.pose().x, pose.pose().y},
-                                       out_filt.active_targets, remain_cap);
-    };
-
-    TargetFilterResult filt{};
-    TspPlanResult tsp{};
-    recompute_plan(filt, tsp);
-
-    int done_this_run = 0;
-    int targets_since_reprobe = 0;
-    int frame_counter = 0;
-    std::map<std::string, int> miss_counts;
-    double last_metric_t = run_t0;
-    double last_call_check_t = run_t0;
-    std::string stop_reason = "全部目标已完成";
-
-    auto publish_state = [&](const std::string& target_id,
-                             const std::vector<Waypoint>& wps,
-                             const std::string& status,
-                             bool force) {
-        MinimapStateSnapshot s{};
-        s.island_id = island_id;
-        s.revision = override_rev;
-        s.player_x = pose.pose().x;
-        s.player_y = pose.pose().y;
-        s.player_yaw_deg = pose.pose().yaw_deg;
-        s.sigma_xy = pose.pose().sigma_xy;
-        s.w_vo = pose.pose().w_vo;
-        s.target_id = target_id;
-        s.active_path.reserve(wps.size());
-        for (const auto& w : wps) {
-            s.active_path.push_back({w.x, w.y});
-        }
-        s.tsp_order = tsp.ordered_ids;
-        s.targets_total = filt.total_trees;
-        s.targets_done = static_cast<int>(completed_set.size());
-        s.status = status;
-        s.updated_at_ms = current_epoch_ms();
-        (void)state_writer.publish(s, ctx.clock->now_s(), force);
-    };
-
-    publish_state("", {}, "running", true);
-
-    std::size_t cursor = 0;
-    while (cursor < tsp.ordered_indices.size()) {
-        if (ctx.should_stop()) {
-            stop_reason = "已手动停止";
-            break;
-        }
-        if (detail::poll_thermal_and_check_pause(ctx)) {
-            stop_reason = "温控暂停";
-            break;
-        }
-        if (ctx.clock->now_s() >= run_deadline) {
-            stop_reason = "达到最长运行时长";
-            break;
-        }
-        if (cfg.max_trees > 0 && done_this_run >= cfg.max_trees) {
-            stop_reason = "已达 max_trees 上限";
-            break;
-        }
-
-        // 每棵树切换前零重启热重载 user_overrides.json。
-        if (poll_overrides_if_updated(island_dir, override_rev, overrides)) {
-            grid = WeightedTraversableGrid(base_grid);
-            grid.apply_cell_overrides(overrides.cell_overrides);
-            recompute_plan(filt, tsp);
-            cursor = 0;
-            detail::emit_info(ctx, "热重载 user_overrides.json (rev=" +
-                                       std::to_string(override_rev) + ")，剩余目标 " +
-                                       std::to_string(tsp.ordered_ids.size()) + " 棵");
-            if (tsp.ordered_indices.empty()) {
-                break;
-            }
-        }
-
-        const std::size_t tidx = tsp.ordered_indices[cursor];
-        const MapObject target = filt.active_targets[tidx];
-        const auto spot_opt = select_approach_xy(grid, target);
-        const Point goal_g = spot_opt.has_value()
-                                 ? Point{spot_opt->gx, spot_opt->gy}
-                                 : Point{std::clamp(static_cast<int>(std::floor(target.approach_x)),
-                                                    0, std::max(0, grid.width() - 1)),
-                                         std::clamp(static_cast<int>(std::floor(target.approach_y)),
-                                                    0, std::max(0, grid.height() - 1))};
-        const Vec2d anchor_xy = spot_opt.has_value()
-                                    ? Vec2d{spot_opt->x, spot_opt->y}
-                                    : Vec2d{goal_g.x + 0.5, goal_g.y + 0.5};
-
-        // 2. 加权 A* 寻路 + 沿路点运动学/VO 融合推进。
-        const double nav_deadline = ctx.clock->now_s() + cfg.nav_timeout_per_tree_s;
-        int consecutive_jump_fails = 0;
-        bool arrived = false;
-        Image prev_frame;
-        if (auto fc = ctx.frames->capture(); fc.ok()) {
-            prev_frame = std::move(fc.value);
-            ++frame_counter;
-        }
-
-        while (!ctx.should_stop() && ctx.clock->now_s() < nav_deadline) {
-            const Point start_g{
-                std::clamp(static_cast<int>(std::floor(pose.pose().x)), 0, std::max(0, grid.width() - 1)),
-                std::clamp(static_cast<int>(std::floor(pose.pose().y)), 0, std::max(0, grid.height() - 1)),
-            };
-            const auto path = plan_path_astar(grid, start_g, goal_g, true);
-            if (!path.found || path.waypoints.empty()) {
-                detail::emit_warn(ctx, "目标 " + target.id + " 无可达路径，跳过");
-                break;
-            }
-            publish_state(target.id, path.waypoints, "navigating", false);
-
-            const double dist_to_goal = std::hypot(anchor_xy.x - pose.pose().x,
-                                                   anchor_xy.y - pose.pose().y);
-            if (dist_to_goal <= 0.85) {
-                arrived = true;
-                break;
-            }
-
-            const Waypoint& next_wp = (path.waypoints.size() >= 2u) ? path.waypoints[1] : path.waypoints[0];
-            const double desired_yaw = normalize_angle_deg(
-                std::atan2(next_wp.x - pose.pose().x, -(next_wp.y - pose.pose().y)) * kRadToDeg);
-            const double yaw_err = angle_diff_deg(desired_yaw, pose.pose().yaw_deg);
-            const bool turn_cam = std::abs(yaw_err) > 18.0;
-            const double applied_cam_dx =
-                turn_cam ? std::clamp(yaw_err / std::max(0.05, calib.deg_per_camera_px), -80.0, 80.0) : 0.0;
-            if (turn_cam) {
-                (void)joy.drag_camera(applied_cam_dx, 0.0, 3, 0.015, true);
-            }
-            // 镜头平滑转向期间用全向虚拟摇杆直接对准路点，并按剩余距离限幅步长避免过冲。
-            const double post_yaw = normalize_angle_deg(
-                pose.pose().yaw_deg + applied_cam_dx * calib.deg_per_camera_px);
-            const double move_rel_deg = angle_diff_deg(desired_yaw, post_yaw);
-            const double stick_angle = (-kNavPi * 0.5) + move_rel_deg * kDegToRad;
-            const double step_dt = std::clamp(dist_to_goal / std::max(0.5, calib.v_walk), 0.08, 0.25);
-            (void)joy.step_move(stick_angle, 1.0, step_dt, false);
-            if (next_wp.jump) {
-                (void)joy.tap_slot("jump_button", 0.05, true);
-            }
-
-            VoObservation vo_obs{};
-            auto cur_cap = ctx.frames->capture();
-            if (cur_cap.ok() && !cur_cap.value.empty()) {
-                ++frame_counter;
-                (void)detail::dismiss_incoming_call_if_present(ctx, cur_cap.value.view(), last_call_check_t);
-                if (!prev_frame.empty()) {
-                    vo_obs = vo.estimate(prev_frame.view(), cur_cap.value.view());
-                }
-                prev_frame = std::move(cur_cap.value);
-            }
-
-            MotionCommand mcmd{};
-            mcmd.dt_s = step_dt;
-            mcmd.moving = true;
-            mcmd.move_rel_deg = move_rel_deg;
-            mcmd.move_magnitude = 1.0;
-            mcmd.camera_dx_px = applied_cam_dx;
-            pose.predict_and_fuse(mcmd, vo_obs.valid ? &vo_obs : nullptr, calib);
-
-            const bool stalled = stall.update(true, vo_obs);
-            if (next_wp.jump && stalled) {
-                ++consecutive_jump_fails;
-                const GridEdge jedge{start_g.x, start_g.y, next_wp.gx, next_wp.gy};
-                if (grid.record_jump_failure(jedge)) {
-                    detail::emit_warn(ctx, "跳跃边连续失败 2 次，已动态封边并触发 A* 重规划");
-                }
-                stall.reset();
-            } else if (!stalled && next_wp.jump) {
-                consecutive_jump_fails = 0;
-                grid.record_jump_success({start_g.x, start_g.y, next_wp.gx, next_wp.gy});
-            }
-
-            const ReprobeSignals sig{
-                pose.pose().sigma_xy,
-                targets_since_reprobe,
-                consecutive_jump_fails,
-                stalled,
-                false,
-            };
-            if (reprobe_policy.should_reprobe(sig)) {
-                joy.release_all();
-                const Pose2D before_p = pose.pose();
-                ++reprobes;
-                if (auto hit = reprobe_player_on_map(ctx, meta, before_p, calib,
-                                                     cfg.assume_min_zoom, cfg.manual_zoom_grace_s);
-                    hit.has_value()) {
-                    const Vec2d real_t = meta.px_to_tile(hit->foot_px.x, hit->foot_px.y);
-                    pose.apply_map_anchor(real_t.x, real_t.y, hit->yaw_deg);
-                    targets_since_reprobe = 0;
-                    consecutive_jump_fails = 0;
-                    stall.reset();
-                }
-            }
-
-            const double now_t = ctx.clock->now_s();
-            if (now_t - last_metric_t >= 2.0) {
-                const double fps = static_cast<double>(frame_counter) / std::max(1e-3, now_t - run_t0);
-                emit_nav_metric(ctx, island_id, override_rev, filt.total_trees,
-                                static_cast<int>(completed_set.size()),
-                                filt.active_include_zone_count + filt.active_exclude_zone_count,
-                                pose.pose().sigma_xy, reprobes, fps);
-                last_metric_t = now_t;
-            }
-        }
-        joy.release_all();
-
-        if (ctx.should_stop()) {
-            stop_reason = "已手动停止";
-            break;
-        }
-
-        // 3. 到达粗路点 -> 摇果 / 挥斧确认 / 软锚定 / 拾取 / 误标自愈。
-        bool confirmed_hit = false;
-        const bool want_shake = (cfg.species_mode == "shake_then_chop" || cfg.species_mode == "shake_only") &&
-                                target.species == "fruit" && target.has_fruit_now;
-        const bool want_chop = (cfg.species_mode != "shake_only");
-
-        if (arrived) {
-            if (want_shake) {
-                const SweepPickupCounts sc = sweep_pickups(ctx, /*allow_shake=*/true);
-                // 仅在实际点击到「摇树」胶囊时确认命中，避免空果树误触发软锚定、误记完成或绕过 2-miss 误标黑名单。
-                if (sc.shake_clicks > 0) {
-                    confirmed_hit = true;
-                }
-            }
-            if (want_chop) {
-                const Point act_pt = ctx.mapper->point("cast_button");
-                const Rect canopy_roi = detail::map_720(*ctx.mapper, 480.0, 180.0, 320.0, 260.0);
-                for (int h = 0; h < cfg.hits_per_tree && !ctx.should_stop(); ++h) {
-                    auto before_c = ctx.frames->capture();
-                    (void)ctx.touch->click(act_pt.x, act_pt.y);
-                    sleep_interruptible(ctx, 0.45);
-                    auto after_c = ctx.frames->capture();
-                    if (after_c.ok()) {
-                        ++frame_counter;
-                        if (check_bag_full_toast(ctx, after_c.value.view())) {
-                            stop_reason = "背包已满安全停止";
-                            ctx.post_stop();
-                            break;
-                        }
-                        if (cfg.auto_eat && ctx.food) {
-                            const FoodStatus fs = ctx.food->inspect(after_c.value.view(), *ctx.mapper);
-                            if (fs.hunger_zero || fs.low_stamina_toast) {
-                                const auto er = run_auto_eat(ctx, AutoEatConfig{}, true);
-                                if (er.outcome == EatOutcome::NoFoodConfigured ||
-                                    er.outcome == EatOutcome::CircuitBroken) {
-                                    stop_reason = "体力耗尽且无可用食物";
-                                    ctx.post_stop();
-                                    break;
-                                }
-                            }
-                        }
-                        if (before_c.ok()) {
-                            const double diff = mean_absdiff_gray(
-                                to_gray8(before_c.value.subview(canopy_roi)).view(),
-                                to_gray8(after_c.value.subview(canopy_roi)).view());
-                            if (diff >= 2.5) {
-                                confirmed_hit = true;
-                            }
-                        }
-                    }
-                }
-            }
-            (void)sweep_pickups(ctx, /*allow_shake=*/false);
-        }
-
-        if (confirmed_hit) {
-            // 严格守卫 sigma_xy < 0.45 * min_neighbor_dist 的软锚定。
-            const double min_nb = min_neighbor_tree_distance(filt.active_targets, tidx);
-            (void)pose.try_soft_anchor(anchor_xy, min_nb, PoseEstimator2D::kDefaultSoftAnchorAlpha);
-            completed_set.insert(target.id);
-            progress.completed_ids.assign(completed_set.begin(), completed_set.end());
-            (void)save_daily_progress(island_dir / "daily_progress.json", progress);
-            ++done_this_run;
-            ++targets_since_reprobe;
-            ++cursor;
-        } else if (!ctx.should_stop()) {
-            // 未确认命中：先记 miss_count，累计 2 次写入 runtime_false_positives（用户可手动恢复）。
-            const int mc = ++miss_counts[target.id];
-            if (mc >= 2) {
-                if (std::find(overrides.runtime_false_positives.begin(),
-                              overrides.runtime_false_positives.end(),
-                              target.id) == overrides.runtime_false_positives.end()) {
-                    overrides.runtime_false_positives.push_back(target.id);
-                    overrides.revision = ++override_rev;
-                    (void)save_user_overrides(island_dir / "user_overrides.json", overrides);
-                    detail::emit_warn(ctx, "目标 " + target.id + " 连续 2 次未确认树木，已加入误标黑名单");
-                }
-            }
-            ++cursor;
-        }
-    }
-
-    joy.release_all();
-    publish_state("", {}, "idle", true);
-    const double total_s = std::max(1e-3, ctx.clock->now_s() - run_t0);
-    emit_nav_metric(ctx, island_id, override_rev, filt.total_trees,
-                    static_cast<int>(completed_set.size()),
-                    filt.active_include_zone_count + filt.active_exclude_zone_count,
-                    pose.pose().sigma_xy, reprobes,
-                    static_cast<double>(frame_counter) / total_s);
-    detail::emit_ok(ctx, "自动砍树结束（" + stop_reason + "）：本次完成 " +
-                             std::to_string(done_this_run) + " 棵，今日累计 " +
-                             std::to_string(completed_set.size()) + "/" +
-                             std::to_string(filt.total_trees) + "，M 图纠偏 " +
-                             std::to_string(reprobes) + " 次");
+    petit::detail::emit_ok(ctx, "岛屿地图更新完成：key=" + opaque_tag + "，有效树木 " +
+                                    std::to_string(active_trees) + "，保留已摇果树 " +
+                                    std::to_string(preserved_shaken_fruits) + " 棵");
     return true;
 }
 

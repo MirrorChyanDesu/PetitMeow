@@ -23,8 +23,8 @@ inline constexpr double kMobileMapOpenWaitS = 2.0;
 
 struct IslandMapInitConfig {
     std::filesystem::path pi_root; // 空则自动从 resolver / PETIT_PI_ROOT / debug_root 解析
-    int grid_cols = 3;             // 3..4
-    int grid_rows = 3;             // 3..4
+    int grid_cols = 3;             // 基础网格列数（adaptive_ocean 最多自动扩扫至 8 列）
+    int grid_rows = 3;             // 基础网格行数（adaptive_ocean 最多自动扩扫至 12 行）
     double overlap_ratio = 0.35;   // >= 0.35
     double top_inset_ratio = 0.0;  // 单帧梯形透视拉正上底内收比 [0, 0.25]
     double tile_size_px = 32.0;
@@ -34,6 +34,8 @@ struct IslandMapInitConfig {
     double manual_zoom_grace_s = 8.0;  // Accessibility 手动捏合宽限秒数
     int pinch_steps = 6;
     std::string fallback_island_name = "island";
+    std::string sweep_mode = "adaptive_ocean"; // "adaptive_ocean" | "fixed_grid"
+    bool use_spherical_unwarp = true;          // 开启球面逆投影 + Huber SE(2) IRLS + Voronoi 融合
 
     static IslandMapInitConfig from_json(std::string_view json_text);
 };
@@ -50,6 +52,8 @@ struct IslandMapUpdateConfig {
     bool assume_min_zoom = false;
     double manual_zoom_grace_s = 8.0;
     int pinch_steps = 6;
+    std::string sweep_mode = "adaptive_ocean"; // "adaptive_ocean" | "fixed_grid"
+    bool use_spherical_unwarp = true;
 
     static IslandMapUpdateConfig from_json(std::string_view json_text);
 };

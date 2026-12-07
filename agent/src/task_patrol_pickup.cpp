@@ -2,6 +2,8 @@
 #include "task_internal.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <optional>
@@ -11,6 +13,7 @@
 #include "petit/exploration_vision.hpp"
 #include "petit/json_lite.hpp"
 #include "petit/nav/nav_session.hpp"
+#include "petit/nav/resident_catalog.hpp"
 #include "petit/virtual_joystick.hpp"
 #include "petit/water_vision.hpp"
 
@@ -37,26 +40,276 @@ double sky_ratio_in_band(const ImageView& frame_bgr, double y0_frac, double y1_f
     return (total > 0) ? (static_cast<double>(sky) / total) : 0.0;
 }
 
-bool has_arrived_at_target(TaskContext& ctx, const ImageView& fv, std::string_view target_name) {
-    if (!ctx.mapper) return false;
-    const auto near_hits = detail::ocr_roi(ctx, fv, ctx.mapper->roi("pickup_prompt"));
-    if (!target_name.empty()) {
-        for (const auto& h : near_hits) {
-            if (h.text.find(target_name) != std::string::npos ||
-                target_name.find(h.text) != std::string::npos) {
+std::string trim_ascii_ws(std::string_view sv) {
+    while (!sv.empty() && (sv.front() == ' ' || sv.front() == '\t' || sv.front() == '\r' || sv.front() == '\n')) {
+        sv.remove_prefix(1);
+    }
+    while (!sv.empty() && (sv.back() == ' ' || sv.back() == '\t' || sv.back() == '\r' || sv.back() == '\n')) {
+        sv.remove_suffix(1);
+    }
+    return std::string(sv);
+}
+
+std::string compact_ascii_ws(std::string_view sv) {
+    std::string out;
+    out.reserve(sv.size());
+    for (char c : sv) {
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') out.push_back(c);
+    }
+    return out;
+}
+
+std::string to_lower_ascii(std::string_view sv) {
+    std::string out;
+    out.reserve(sv.size());
+    for (char c : sv) {
+        out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    }
+    return out;
+}
+
+bool starts_with_sv(std::string_view s, std::string_view prefix) {
+    return s.size() >= prefix.size() && s.substr(0, prefix.size()) == prefix;
+}
+
+bool ends_with_sv(std::string_view s, std::string_view suffix) {
+    return s.size() >= suffix.size() && s.substr(s.size() - suffix.size()) == suffix;
+}
+
+bool is_cjk_3b(const unsigned char* p) noexcept {
+    const std::uint32_t cp = (static_cast<std::uint32_t>(p[0] & 0x0Fu) << 12) |
+                             (static_cast<std::uint32_t>(p[1] & 0x3Fu) << 6) |
+                             (static_cast<std::uint32_t>(p[2] & 0x3Fu));
+    return (p[0] & 0xF0u) == 0xE0u && (p[1] & 0xC0u) == 0x80u && (p[2] & 0xC0u) == 0x80u &&
+           cp >= 0x4E00u && cp <= 0x9FFFu;
+}
+
+bool split_pure_cjk_chars(std::string_view sv, std::vector<std::string_view>& out) {
+    out.clear();
+    if (sv.empty() || (sv.size() % 3) != 0) return false;
+    const auto* bytes = reinterpret_cast<const unsigned char*>(sv.data());
+    for (std::size_t i = 0; i < sv.size(); i += 3) {
+        if (!is_cjk_3b(bytes + i)) return false;
+        out.push_back(sv.substr(i, 3));
+    }
+    return !out.empty();
+}
+
+bool matches_resident_name_fuzzy(std::string_view ocr_text, std::string_view target_name) {
+    const std::string compact = compact_ascii_ws(ocr_text);
+    const std::string target_compact = compact_ascii_ws(target_name);
+    if (compact.empty() || target_compact.empty()) return false;
+    if (nav::text_matches_resident_name(compact, target_compact)) return true;
+
+    const auto cands = nav::resident_name_candidates(target_compact);
+    std::vector<std::string_view> chars;
+    for (const auto& cand : cands) {
+        if (split_pure_cjk_chars(cand, chars) && chars.size() >= 3) {
+            const std::string_view head2(chars[0].data(), 6);
+            const std::string_view tail2(chars[chars.size() - 2].data(), 6);
+            if (compact.find(head2) != std::string::npos || compact.find(tail2) != std::string::npos) {
                 return true;
             }
         }
     }
+    return false;
+}
+
+enum class ArrivalCheck {
+    None,
+    Arrived,
+    WrongDialogue,
+};
+
+// 已开对话时校验名牌：空或无法识别保持兼容 (true)，仅明确识别出非目标友邻时返回 false。
+bool is_open_dialogue_speaker_compatible(const std::vector<OcrHit>& spk_hits, std::string_view target_name) {
+    if (target_name.empty() || spk_hits.empty()) return true;
+    for (const auto& h : spk_hits) {
+        if (matches_resident_name_fuzzy(h.text, target_name)) return true;
+    }
+
+    static constexpr std::array<std::string_view, 24> kKnownResidents = {
+        "云果", "绵朵莉", "棉朵莉", "幻雪", "伊佐奇", "多杰朗", "蛮蛮",
+        "热贝尔", "热贝儿", "鹤玉", "萨飞里", "萨菲里", "哈佩诺", "缇卡", "媞卡",
+        "纳蕾娜", "巴彦", "艾莎莎尼", "莫白", "格连", "墨尔斯", "西薇", "阿莱", "谷多曼",
+    };
+    const auto target_cands = nav::resident_name_candidates(target_name);
+    auto in_targets = [&](std::string_view known) {
+        for (const auto& c : target_cands) {
+            if (c == known) return true;
+        }
+        return false;
+    };
+    for (const auto& h : spk_hits) {
+        const std::string compact = compact_ascii_ws(h.text);
+        for (std::string_view known : kKnownResidents) {
+            if (!in_targets(known) && compact.find(known) != std::string::npos) return false;
+        }
+    }
+
+    static constexpr std::array<std::string_view, 12> kNonSpeakerLabels = {
+        "请输入", "取消", "确认", "确定", "跳过", "继续", "对话", "提示", "自动", "历史", "关闭", "返回",
+    };
+    static constexpr std::array<std::string_view, 11> kSentencePunct = {
+        "。", "！", "？", "!", "?", "，", ",", "、", "；", ";", "…",
+    };
+    static constexpr std::array<std::string_view, 15> kDecor = {
+        "[", "]", "【", "】", "(", ")", "（", "）", "·", ":", "：", "-", "—", "「", "」",
+    };
+    std::vector<std::string_view> chars;
+    for (const auto& h : spk_hits) {
+        const std::string compact = compact_ascii_ws(h.text);
+        if (compact.empty()) continue;
+        bool has_punct = false;
+        for (std::string_view p : kSentencePunct) {
+            if (compact.find(p) != std::string::npos) {
+                has_punct = true;
+                break;
+            }
+        }
+        if (has_punct) continue;
+        std::string cleaned = compact;
+        bool changed = true;
+        while (changed && !cleaned.empty()) {
+            changed = false;
+            for (std::string_view d : kDecor) {
+                if (starts_with_sv(cleaned, d)) {
+                    cleaned.erase(0, d.size());
+                    changed = true;
+                }
+                if (ends_with_sv(cleaned, d)) {
+                    cleaned.resize(cleaned.size() - d.size());
+                    changed = true;
+                }
+            }
+        }
+        if (cleaned.empty()) continue;
+        bool is_ui = false;
+        for (std::string_view lbl : kNonSpeakerLabels) {
+            if (cleaned == lbl) {
+                is_ui = true;
+                break;
+            }
+        }
+        if (is_ui) continue;
+        if (split_pure_cjk_chars(cleaned, chars) && chars.size() >= 2 && chars.size() <= 5) {
+            return false;
+        }
+        int alpha = 0;
+        bool all_ident = cleaned.size() >= 3 && cleaned.size() <= 32;
+        for (char c : cleaned) {
+            const unsigned char uc = static_cast<unsigned char>(c);
+            if (std::isalpha(uc)) ++alpha;
+            else if (!std::isdigit(uc) && c != '_' && c != '-') {
+                all_ident = false;
+                break;
+            }
+        }
+        if (all_ident && alpha >= 3) return false;
+    }
+    return true;
+}
+
+ArrivalCheck check_arrival_state(TaskContext& ctx, const ImageView& fv, std::string_view target_name) {
+    if (!ctx.mapper) return ArrivalCheck::None;
     if (DialogueDetector::has_cream_bubble_body(fv, *ctx.mapper)) {
         const Rect spk_roi = detail::map_720(*ctx.mapper, 330, 488, 250, 52);
         const auto spk = detail::ocr_roi(ctx, fv, spk_roi);
-        if (target_name.empty() || spk.empty()) return true;
-        for (const auto& h : spk) {
-            if (h.text.find(target_name) != std::string::npos) return true;
+        if (ctx.should_stop()) return ArrivalCheck::None;
+        return is_open_dialogue_speaker_compatible(spk, target_name)
+                   ? ArrivalCheck::Arrived
+                   : ArrivalCheck::WrongDialogue;
+    }
+    const auto near_hits = detail::ocr_roi(ctx, fv, ctx.mapper->roi("pickup_prompt"));
+    if (ctx.should_stop()) return ArrivalCheck::None;
+    if (!target_name.empty()) {
+        for (const auto& h : near_hits) {
+            if (matches_resident_name_fuzzy(h.text, target_name)) {
+                return ArrivalCheck::Arrived;
+            }
+        }
+        // 深色交互胶囊局部 OCR 兜底（阴影背景下 pickup_prompt 整框漏检时）。
+        const double s = std::max(0.25, ctx.mapper->scale());
+        const int pad_x = std::max(2, static_cast<int>(std::lround(6.0 * s)));
+        const int pad_y = std::max(2, static_cast<int>(std::lround(4.0 * s)));
+        for (const Rect& pill : PickupDetector::detect_dark_interact_pills(fv, *ctx.mapper)) {
+            if (ctx.should_stop()) return ArrivalCheck::None;
+            const Rect padded = Rect{pill.x - pad_x, pill.y - pad_y, pill.w + 2 * pad_x, pill.h + 2 * pad_y}
+                                    .clamped(fv.width(), fv.height());
+            const auto pill_hits = detail::ocr_roi(ctx, fv, padded);
+            if (ctx.should_stop()) return ArrivalCheck::None;
+            std::string combined;
+            for (const auto& h : pill_hits) combined += trim_ascii_ws(h.text);
+            if (matches_resident_name_fuzzy(combined, target_name)) {
+                return ArrivalCheck::Arrived;
+            }
         }
     }
-    return false;
+    return ArrivalCheck::None;
+}
+
+bool is_already_tracking_on_hud(TaskContext& ctx, const ImageView& fv, std::string_view target_name) {
+    if (!ctx.mapper || fv.empty() || target_name.empty()) return false;
+    const Rect banner_roi = detail::map_720(*ctx.mapper, 15.0, 130.0, 280.0, 130.0);
+    const auto hits = detail::ocr_roi(ctx, fv, banner_roi);
+    if (ctx.should_stop() || hits.empty()) return false;
+    bool has_tracking_prefix = false;
+    std::string combined;
+    for (const auto& h : hits) {
+        if (h.text.find("正在寻找") != std::string::npos) has_tracking_prefix = true;
+        combined += trim_ascii_ws(h.text);
+    }
+    return has_tracking_prefix && matches_resident_name_fuzzy(combined, target_name);
+}
+
+// 检查移动端 M 图底部友邻头像槽是否包含头像而非纯色底条。
+bool slot_has_portrait(const ImageView& frame_bgr,
+                       const CoordMapper& mapper,
+                       double cx_720,
+                       double cy_720) {
+    if (frame_bgr.empty() || frame_bgr.channels() < 3) return false;
+    const Rect bg_roi = detail::map_720(mapper, 1070.0, 650.0, 160.0, 40.0)
+                            .clamped(frame_bgr.width(), frame_bgr.height());
+    const Rect patch = detail::map_720(mapper, cx_720 - 22.0, cy_720 - 22.0, 44.0, 44.0)
+                           .clamped(frame_bgr.width(), frame_bgr.height());
+    if (bg_roi.empty() || patch.empty()) return false;
+
+    double bg_b = 0.0, bg_g = 0.0, bg_r = 0.0;
+    int bg_cnt = 0;
+    for (int y = bg_roi.y; y < bg_roi.bottom(); y += 2) {
+        for (int x = bg_roi.x; x < bg_roi.right(); x += 2) {
+            const std::uint8_t* p = frame_bgr.ptr(x, y);
+            bg_b += p[0];
+            bg_g += p[1];
+            bg_r += p[2];
+            ++bg_cnt;
+        }
+    }
+    if (bg_cnt <= 0) return false;
+    bg_b /= bg_cnt;
+    bg_g /= bg_cnt;
+    bg_r /= bg_cnt;
+
+    int total = 0, diff_px = 0;
+    double luma_sum = 0.0, luma_sq = 0.0;
+    for (int y = patch.y; y < patch.bottom(); y += 2) {
+        for (int x = patch.x; x < patch.right(); x += 2) {
+            const std::uint8_t* p = frame_bgr.ptr(x, y);
+            const double db = static_cast<double>(p[0]) - bg_b;
+            const double dg = static_cast<double>(p[1]) - bg_g;
+            const double dr = static_cast<double>(p[2]) - bg_r;
+            if (db * db + dg * dg + dr * dr > 900.0) ++diff_px;
+            const double luma = 0.114 * p[0] + 0.587 * p[1] + 0.299 * p[2];
+            luma_sum += luma;
+            luma_sq += luma * luma;
+            ++total;
+        }
+    }
+    if (total <= 0) return false;
+    const double diff_ratio = static_cast<double>(diff_px) / static_cast<double>(total);
+    const double mean = luma_sum / static_cast<double>(total);
+    const double var = std::max(0.0, luma_sq / static_cast<double>(total) - mean * mean);
+    return diff_ratio >= 0.25 || std::sqrt(var) >= 14.0;
 }
 
 // 与 VirtualJoystick::push 无障碍单指短步 swipe(260ms) 对齐。
@@ -95,6 +348,7 @@ CoastalPickupConfig CoastalPickupConfig::from_json(std::string_view json_text) {
     }
     if (const auto* v = obj.find("use_cached_map"); v && v->is_bool()) cfg.use_cached_map = v->as_bool();
     if (const auto* v = obj.find("island_id"); v && v->is_string()) cfg.island_id = v->as_string();
+    if (const auto* v = obj.find("auto_nav_to_coast"); v && v->is_bool()) cfg.auto_nav_to_coast = v->as_bool();
     return cfg;
 }
 
@@ -117,6 +371,7 @@ CoastalPickupResult run_coastal_pickup(TaskContext& ctx, const CoastalPickupConf
     const bool one_way = (cfg.patrol_mode == "one_way" || cfg.patrol_mode == "single_pass");
     const int target_cycles = one_way ? 1 : cfg.max_cycles;
     bool paused_by_thermal = false;
+    bool startup_coast_checked = false;
     double last_call_check_t = -1e9;
     detail::emit_info(ctx, "开始海岸巡海赶海：模式=" + std::string(one_way ? "单程" : "往返") +
                                "，计划轮次=" + (target_cycles > 0 ? std::to_string(target_cycles) : std::string("持续")) +
@@ -256,16 +511,46 @@ CoastalPickupResult run_coastal_pickup(TaskContext& ctx, const CoastalPickupConf
                                            " / 避水 " + std::to_string(res.water_evades));
             }
 
-            if (cfg.auto_eat && ctx.food) {
+            if (cfg.auto_eat && ctx.food && is_pre_eat_hud_ready(ctx, fv, /*require_idle_hud=*/true)) {
                 const auto fst = ctx.food->inspect(fv, *ctx.mapper);
                 if (fst.hunger_zero || fst.low_stamina_toast) {
                     stick.release_move();
-                    (void)run_auto_eat(ctx, AutoEatConfig{}, false);
+                    (void)run_safe_eat_guarded(ctx, AutoEatConfig{}, false);
                     if (nav.active()) reset_nav_track();
                 }
             }
 
             const auto ocean = segment_open_ocean(fv);
+            // 首帧若位于内陆（无明显海面）且开启 auto_nav_to_coast，则先自动寻路到海边（不丢弃已在海边的首帧）。
+            if (!startup_coast_checked) {
+                startup_coast_checked = true;
+                if (cfg.auto_nav_to_coast && ocean.ocean_ratio < 0.10) {
+                    const double rem_s = std::max(0.0, cycle_end - ctx.clock->now_s());
+                    const double coast_timeout_s = std::min(60.0, std::max(1.5, rem_s * 0.55));
+                    if (nav.active() && cfg.patrol_minutes >= 0.10) {
+                        detail::emit_info(ctx, "开局未检测到海面，先使用离线地图自动寻路前往海边……");
+                        const auto cn = nav.navigate_to_coast(
+                            ctx, stick, coast_timeout_s,
+                            /*allow_uncached_map_fallback=*/(cfg.patrol_minutes >= 0.50));
+                        detail::emit_info(ctx, cn.arrived ? "已抵达海岸，开始海岸赶海"
+                                                          : ("自动前往海边未完全抵达，继续赶海：" + cn.message));
+                        prev_frame = {};
+                        side = OceanSide::None;
+                        reset_nav_track();
+                        continue;
+                    }
+                    if (!nav.active() && cfg.patrol_minutes >= 0.50) {
+                        detail::emit_info(ctx, "开局未检测到海面且无地图缓存，先按大地图朝向自动前往海边……");
+                        const auto cn = nav::navigate_to_coast_unified(
+                            ctx, nav_opt, coast_timeout_s, /*allow_uncached_map_fallback=*/true);
+                        detail::emit_info(ctx, cn.arrived ? "已抵达海岸，开始海岸赶海"
+                                                          : ("自动前往海边未完全抵达，继续赶海：" + cn.message));
+                        prev_frame = {};
+                        side = OceanSide::None;
+                        continue;
+                    }
+                }
+            }
             if (side == OceanSide::None) side = detect_ocean_side(ocean.mask_small.view());
             const auto coast = analyze_coastline(ocean.mask_small.view(), side, lane_offset);
 
@@ -652,7 +937,7 @@ CoastalPickupResult run_coastal_pickup(TaskContext& ctx, const CoastalPickupConf
     return res;
 }
 
-// ---- PetitAutoNavigate（信标追踪 + 俯仰极性自适应 + 冲刺 + 卡死跳跃/侧翼绕行） ----
+// ---- PetitAutoNavigate（移动端 M 图友邻追踪 + 海边寻路统一入口 + PR #33 信标微调） ----
 
 AutoNavigateConfig AutoNavigateConfig::from_json(std::string_view json_text) {
     AutoNavigateConfig cfg{};
@@ -660,17 +945,212 @@ AutoNavigateConfig AutoNavigateConfig::from_json(std::string_view json_text) {
     auto parsed = parse_json(json_text);
     if (!parsed.ok() || !parsed.value.is_object()) return cfg;
     const auto& obj = parsed.value;
-    if (const auto* v = obj.find("target_name"); v && v->is_string()) cfg.target_name = v->as_string();
+    if (const auto* v = obj.find("target_type"); v && v->is_string()) {
+        const std::string t = to_lower_ascii(trim_ascii_ws(v->as_string()));
+        cfg.target_type = (t == "coast") ? "coast" : "npc";
+    }
+    if (const auto* v = obj.find("target_name"); v && v->is_string()) {
+        cfg.target_name = trim_ascii_ws(v->as_string());
+    }
     if (const auto* v = obj.find("timeout_s"); v && v->is_number()) {
         cfg.timeout_s = std::clamp(v->as_double(120.0), 15.0, 600.0);
     }
     if (const auto* v = obj.find("allow_sprint"); v && v->is_bool()) cfg.allow_sprint = v->as_bool();
     if (const auto* v = obj.find("allow_jump"); v && v->is_bool()) cfg.allow_jump = v->as_bool();
+    if (const auto* v = obj.find("use_cached_map"); v && v->is_bool()) cfg.use_cached_map = v->as_bool();
+    if (const auto* v = obj.find("island_id"); v && v->is_string()) cfg.island_id = v->as_string();
+    if (const auto* v = obj.find("auto_open_map_track"); v && v->is_bool()) {
+        cfg.auto_open_map_track = v->as_bool();
+    }
     return cfg;
 }
 
+bool start_mobile_map_tracking(TaskContext& ctx, std::string_view target_name) {
+    if (!ctx.frames || !ctx.touch || !ctx.clock || !ctx.mapper || ctx.should_stop()) return false;
+    const std::string trimmed = trim_ascii_ws(target_name);
+    if (trimmed.empty()) return false;
+
+    const Rect tabs_roi = detail::map_720(*ctx.mapper, 50.0, 465.0, 440.0, 95.0);
+    auto init_cap = ctx.frames->capture();
+    if (!init_cap.ok()) return false;
+    const ImageView init_fv = init_cap.value.view();
+    // 已打开对话气泡时拒绝开 M 图（先排除大地图底部奶白页签条被误判为对话气泡）。
+    if (DialogueDetector::has_cream_bubble_body(init_fv, *ctx.mapper)) {
+        const bool looks_like_map = detail::find_ocr_roi(ctx, init_fv, tabs_roi, {"友邻", "设施", "房屋"}).has_value();
+        if (ctx.should_stop()) return false;
+        if (!looks_like_map) return false;
+    }
+    if (is_already_tracking_on_hud(ctx, init_fv, trimmed)) return true;
+    if (ctx.should_stop()) return false;
+
+    if (!nav::open_mobile_map(ctx)) {
+        detail::emit_warn(ctx, "未能打开移动端大地图，跳过自动追踪");
+        return false;
+    }
+
+    // RAII 关闭地图浮层守卫：始终点击右上角关闭钮，严禁发送 Android keyevent 4。
+    struct MobileMapCloseGuard {
+        TaskContext* ctx_ptr = nullptr;
+        ~MobileMapCloseGuard() noexcept {
+            if (ctx_ptr != nullptr) {
+                try {
+                    (void)nav::close_mobile_map(*ctx_ptr);
+                } catch (...) {
+                }
+            }
+        }
+        void dismiss() noexcept { ctx_ptr = nullptr; }
+    } map_guard{&ctx};
+
+    if (ctx.should_stop()) return false;
+
+    // 1. 点击底部「友邻」页签（优先 OCR，兜底移动端已校准坐标 (152, 497)）。
+    const Point resident_tab_fb = detail::map_pt_720(*ctx.mapper, 152.0, 497.0);
+    std::optional<OcrHit> tab_hit;
+    if (auto tc = ctx.frames->capture(); tc.ok()) {
+        tab_hit = detail::find_ocr_roi(ctx, tc.value.view(), tabs_roi, {"友邻"});
+        if (ctx.should_stop()) return false;
+    }
+    detail::click_hit_or(ctx, tab_hit, resident_tab_fb);
+    nav::sleep_interruptible(ctx, 0.45);
+    if (ctx.should_stop()) return false;
+
+    // 2. 扫描移动端底部 9 个友邻头像槽（y≈602，x=148..1044 步进 112px，与艾莎莎尼 (594,602) 对齐）。
+    auto strip_cap = ctx.frames->capture();
+    if (!strip_cap.ok()) return false;
+    const ImageView strip_fv = strip_cap.value.view();
+
+    constexpr double kMobilePortraitY = 602.0;
+    constexpr std::array<double, 9> kMobilePortraitXs = {
+        148.0, 260.0, 372.0, 484.0, 596.0, 708.0, 820.0, 932.0, 1044.0,
+    };
+    const Rect selected_name_roi = detail::map_720(*ctx.mapper, 960.0, 260.0, 310.0, 240.0);
+    const Rect track_btn_roi = detail::map_720(*ctx.mapper, 960.0, 475.0, 310.0, 115.0);
+
+    bool selected = false;
+    Image matched_frame;
+    for (double sx : kMobilePortraitXs) {
+        if (ctx.should_stop()) return false;
+        if (!slot_has_portrait(strip_fv, *ctx.mapper, sx, kMobilePortraitY)) continue;
+
+        const Point slot_pt = detail::map_pt_720(*ctx.mapper, sx, kMobilePortraitY);
+        (void)ctx.touch->click(slot_pt.x, slot_pt.y);
+        nav::sleep_interruptible(ctx, 0.45);
+        if (ctx.should_stop()) return false;
+
+        auto sel_cap = ctx.frames->capture();
+        if (!sel_cap.ok()) continue;
+        const auto name_hits = detail::ocr_roi(ctx, sel_cap.value.view(), selected_name_roi);
+        if (ctx.should_stop()) return false;
+
+        std::string combined;
+        bool matched = false;
+        for (const auto& h : name_hits) {
+            if (matches_resident_name_fuzzy(h.text, trimmed)) {
+                matched = true;
+                break;
+            }
+            combined += trim_ascii_ws(h.text);
+        }
+        if (!matched && matches_resident_name_fuzzy(combined, trimmed)) {
+            matched = true;
+        }
+        if (matched) {
+            selected = true;
+            matched_frame = std::move(sel_cap.value);
+            break;
+        }
+    }
+
+    if (!selected) {
+        // 严格隐私：日志不回显原始 target_name。
+        detail::emit_warn(ctx, "未在地图友邻栏中找到指定目标");
+        return false;
+    }
+
+    // 3. 命中后点击右侧追踪按钮（若已显示「取消寻找/取消追踪」则绝不误点取消）。
+    const ImageView btn_fv = matched_frame.view();
+    const auto btn_hits = detail::ocr_roi(ctx, btn_fv, track_btn_roi);
+    if (ctx.should_stop()) return false;
+    if (!detail::find_ocr_any(btn_hits, {"取消寻找", "取消追踪", "取消"}).has_value()) {
+        const auto track_hit = detail::find_ocr_any(
+            btn_hits, {"寻找友邻", "追踪", "前往", "定位", "寻找"});
+        detail::click_hit_or(ctx, track_hit, track_btn_roi.center());
+        nav::sleep_interruptible(ctx, 0.65);
+    }
+
+    // 若点击追踪后游戏已自动收起地图回到主世界 HUD，解除 RAII 重复关闭点击。
+    if (!ctx.should_stop()) {
+        if (auto after_cap = ctx.frames->capture(); after_cap.ok()) {
+            const ImageView afv = after_cap.value.view();
+            const bool hud_back = (ctx.hud_probe && ctx.hud_probe->is_idle_hud(afv, *ctx.mapper)) ||
+                                  is_already_tracking_on_hud(ctx, afv, trimmed);
+            if (hud_back) {
+                map_guard.dismiss();
+            }
+        }
+    }
+    return !ctx.should_stop();
+}
+
 AutoNavigateResult run_auto_navigate(TaskContext& ctx, const AutoNavigateConfig& cfg) {
-    return run_auto_navigate_with_nav(ctx, cfg, nullptr);
+    AutoNavigateResult res{};
+    if (!ctx.frames || !ctx.touch || !ctx.clock || !ctx.mapper) {
+        res.ok = false;
+        res.message = "缺少必要依赖";
+        return res;
+    }
+
+    const std::string trimmed_target = trim_ascii_ws(cfg.target_name);
+    const std::string lower_target = to_lower_ascii(trimmed_target);
+    const bool is_coast_target =
+        (cfg.target_type == "coast" || trimmed_target == "海边" || lower_target == "coast");
+
+    nav::NavSessionOptions nav_opt{};
+    nav_opt.use_cached_map = cfg.use_cached_map;
+    nav_opt.island_id = cfg.island_id;
+
+    if (is_coast_target) {
+        detail::emit_info(ctx, "开始自动寻路前往海边……");
+        const nav::CoastNavResult cres = nav::navigate_to_coast_unified(
+            ctx, nav_opt, cfg.timeout_s, /*allow_uncached_map_fallback=*/true);
+        res.ok = cres.ok;
+        res.arrived = cres.arrived;
+        res.elapsed_s = cres.elapsed_s;
+        res.message = cres.message.empty()
+                          ? (cres.arrived ? "已到达海边" : "未能到达海边")
+                          : cres.message;
+        return res;
+    }
+
+    nav::NavSession nav;
+    (void)nav.try_attach(ctx, "auto_navigate", nav_opt);
+    nav::NavIdleGuard nav_idle_guard{&nav};
+
+    if (!trimmed_target.empty() && cfg.auto_open_map_track && !ctx.should_stop()) {
+        if (auto probe_cap = ctx.frames->capture(); probe_cap.ok()) {
+            const ImageView pfv = probe_cap.value.view();
+            const ArrivalCheck arr = check_arrival_state(ctx, pfv, trimmed_target);
+            if (arr == ArrivalCheck::Arrived) {
+                res.arrived = true;
+                res.message = "已在目标附近";
+                return res;
+            }
+            if (arr == ArrivalCheck::WrongDialogue) {
+                res.arrived = false;
+                res.message = "当前已打开非目标友邻对话，中止寻路";
+                return res;
+            }
+            const bool beacon_visible =
+                (ctx.vision && ctx.vision->beacon.has_template() &&
+                 ctx.vision->beacon.detect(pfv, *ctx.mapper).has_value());
+            if (!beacon_visible && !is_already_tracking_on_hud(ctx, pfv, trimmed_target) && !ctx.should_stop()) {
+                (void)start_mobile_map_tracking(ctx, trimmed_target);
+            }
+        }
+    }
+
+    return run_auto_navigate_with_nav(ctx, cfg, nav.active() ? &nav : nullptr);
 }
 
 AutoNavigateResult run_auto_navigate_with_nav(TaskContext& ctx,
@@ -708,6 +1188,10 @@ AutoNavigateResult run_auto_navigate_with_nav(TaskContext& ctx,
     bool sprinting = false;
     double walk_started_t = -1e9;
     double suppress_sprint_until = -1e9;
+    double last_sprint_cancel_t = -1e9;
+    bool near_range_approach = false;
+    bool close_settle_done = false;
+    bool nudged_after_loss = false;
     double last_jump_t = -1e9;
     double last_motion_t = started;
     int stall_ticks = 0;
@@ -766,6 +1250,16 @@ AutoNavigateResult run_auto_navigate_with_nav(TaskContext& ctx,
         nav_prev_frame = {};
     };
 
+    auto cancel_sprint_if_active = [&](double now_s) -> bool {
+        if (sprinting && (now_s - last_sprint_cancel_t) >= 0.45) {
+            (void)stick.tap_slot("sprint_button", 0.04, true);
+            sprinting = false;
+            last_sprint_cancel_t = now_s;
+            return true;
+        }
+        return false;
+    };
+
     while (ctx.clock->now_s() < deadline && !ctx.should_stop()) {
         if (detail::poll_thermal_and_check_pause(ctx)) { paused_by_thermal = true; break; }
         auto cap = ctx.frames->capture();
@@ -807,8 +1301,45 @@ AutoNavigateResult run_auto_navigate_with_nav(TaskContext& ctx,
             nav_last_t = now;
         }
 
-        // 1. 到达检测（交互胶囊目标名 / 对话气泡）。
-        if (has_arrived_at_target(ctx, fv, cfg.target_name)) {
+        // 1. 到达检测（交互胶囊目标名含双向别名 / 对话气泡名牌兼容校验）；移动或近距刹停后 0.16s 复核防过冲。
+        const ArrivalCheck arr = check_arrival_state(ctx, fv, cfg.target_name);
+        if (ctx.should_stop()) break;
+        if (arr == ArrivalCheck::WrongDialogue) {
+            stick.release_move();
+            res.arrived = false;
+            res.elapsed_s = now - started;
+            res.message = "当前已打开非目标友邻对话，中止寻路";
+            break;
+        }
+        if (arr == ArrivalCheck::Arrived) {
+            if (stick.is_moving() || near_range_approach) {
+                stick.release_move();
+                sprinting = false;
+                ctx.clock->sleep_s(0.16);
+                if (ctx.should_stop()) break;
+                auto settle_cap = ctx.frames->capture();
+                if (settle_cap.ok()) {
+                    const ArrivalCheck recheck = check_arrival_state(ctx, settle_cap.value.view(), cfg.target_name);
+                    if (recheck == ArrivalCheck::Arrived) {
+                        res.arrived = true;
+                        res.elapsed_s = ctx.clock->now_s() - started;
+                        res.message = "已到达目标信标附近";
+                        break;
+                    }
+                    if (recheck == ArrivalCheck::WrongDialogue) {
+                        res.arrived = false;
+                        res.elapsed_s = ctx.clock->now_s() - started;
+                        res.message = "当前已打开非目标友邻对话，中止寻路";
+                        break;
+                    }
+                    // 刹车惯性带离交互区：进入 4.5s 抑冲窗口并继续慢靠。
+                    suppress_sprint_until = ctx.clock->now_s() + 4.5;
+                    near_range_approach = false;
+                    prev_frame = {};
+                    reset_nav_track();
+                    continue;
+                }
+            }
             res.arrived = true;
             res.elapsed_s = now - started;
             res.message = "已到达目标信标附近";
@@ -829,13 +1360,46 @@ AutoNavigateResult run_auto_navigate_with_nav(TaskContext& ctx,
         if (!beacon.has_value()) {
             const auto oc = segment_open_ocean(fv);
             const auto ca = analyze_coastline(oc.mask_small.view(), OceanSide::None, 165.0);
-            if ((now - last_seen_t) <= 2.0 && std::abs(last_err_x) <= 140.0 && ca.ahead_water_ratio < 0.08) {
+            // 极近距信标淡出：0.8m (~0.35s) 慢步前挪 (mag=0.55) + 0.16s 刹停复检。
+            if (!nudged_after_loss && last_seen_t > -1e8 && (now - last_seen_t) <= 2.0 &&
+                std::abs(last_err_x) <= 140.0 && ca.ahead_water_ratio < 0.08) {
+                nudged_after_loss = true;
+                suppress_sprint_until = now + 4.5;
+                stick.release_move();
+                (void)cancel_sprint_if_active(now);
                 sprinting = false;
-                (void)stick.step_move(-VirtualJoystick::kPi * 0.5, 0.7, 0.12);
-                if (has_nav) {
-                    nav::record_kinematic_step(*nav_session, -VirtualJoystick::kPi * 0.5, 0.7, 0.12);
-                    reset_nav_track();
+                for (int seg = 0; seg < 2 && !ctx.should_stop(); ++seg) {
+                    (void)stick.step_move(-VirtualJoystick::kPi * 0.5, 0.55, 0.175, /*release_after=*/(seg == 1));
+                    if (has_nav) {
+                        nav::record_kinematic_step(*nav_session, -VirtualJoystick::kPi * 0.5, 0.55, 0.175);
+                    }
+                    if (seg == 0) {
+                        if (auto mid_cap = ctx.frames->capture(); mid_cap.ok()) {
+                            const ArrivalCheck mid_arr = check_arrival_state(ctx, mid_cap.value.view(), cfg.target_name);
+                            if (mid_arr != ArrivalCheck::None) break;
+                        }
+                    }
                 }
+                stick.release_move();
+                if (has_nav) reset_nav_track();
+                ctx.clock->sleep_s(0.16);
+                if (ctx.should_stop()) break;
+                if (auto settle_cap = ctx.frames->capture(); settle_cap.ok()) {
+                    const ArrivalCheck recheck = check_arrival_state(ctx, settle_cap.value.view(), cfg.target_name);
+                    if (recheck == ArrivalCheck::Arrived) {
+                        res.arrived = true;
+                        res.elapsed_s = ctx.clock->now_s() - started;
+                        res.message = "极近距缓步抵近目标";
+                        break;
+                    }
+                    if (recheck == ArrivalCheck::WrongDialogue) {
+                        res.arrived = false;
+                        res.elapsed_s = ctx.clock->now_s() - started;
+                        res.message = "当前已打开非目标友邻对话，中止寻路";
+                        break;
+                    }
+                }
+                prev_frame = {};
                 continue;
             }
             stick.release_move();
@@ -856,9 +1420,15 @@ AutoNavigateResult run_auto_navigate_with_nav(TaskContext& ctx,
             if (scan_steps > 12) {
                 const Rect banner_roi = detail::map_720(*ctx.mapper, 15, 130, 260, 120);
                 if (!detail::find_ocr_roi(ctx, fv, banner_roi, {"正在寻找"}).has_value()) {
-                    if (has_arrived_at_target(ctx, fv, cfg.target_name)) {
+                    const ArrivalCheck banner_arr = check_arrival_state(ctx, fv, cfg.target_name);
+                    if (banner_arr == ArrivalCheck::Arrived) {
                         res.arrived = true;
                         res.message = "追踪横幅消失且已接近目标";
+                        break;
+                    }
+                    if (banner_arr == ArrivalCheck::WrongDialogue) {
+                        res.arrived = false;
+                        res.message = "当前已打开非目标友邻对话，中止寻路";
                         break;
                     }
                 }
@@ -870,9 +1440,14 @@ AutoNavigateResult run_auto_navigate_with_nav(TaskContext& ctx,
         ++res.beacon_hits;
         scan_steps = 0;
         last_seen_t = now;
+        nudged_after_loss = false;
         const double by = (beacon->center.y - safe.y) / s;
         const double err_x = (beacon->center.x - center_x) / s;
         last_err_x = err_x;
+        if (by < 260.0) {
+            near_range_approach = false;
+            close_settle_done = false;
+        }
 
         // 4. 俯仰极性自适应：连错 2 次自动反转 pitch_sign。
         if (prev_beacon_y.has_value() && std::abs(last_pitch_dy) >= 25.0) {
@@ -902,7 +1477,7 @@ AutoNavigateResult run_auto_navigate_with_nav(TaskContext& ctx,
         }
         last_pitch_dy = pitch_dy;
 
-        // 5. 水平转向与起步门限。
+        // 5. 水平转向与起步门限（含近距抑冲取消冲刺与 0.16s 刹停复检）。
         const bool behind = (by > 555.0);
         const bool walking = stick.is_moving();
         const double limit_err = walking ? 240.0 : 95.0;
@@ -919,6 +1494,38 @@ AutoNavigateResult run_auto_navigate_with_nav(TaskContext& ctx,
             if (has_nav) nav_pending_cam_dx += dx;
             last_steer_dx = dx;
         } else {
+            if (by >= 320.0) {
+                suppress_sprint_until = now + 4.5;
+                near_range_approach = true;
+            }
+            const bool sprint_cancelled = (now < suppress_sprint_until) && cancel_sprint_if_active(now);
+            // 进入近距区 (by>=320) 首次刹停 0.16s 复核交互提示，防止疾跑惯性掠过友邻。
+            if (by >= 320.0 && !close_settle_done && (walking || sprint_cancelled)) {
+                close_settle_done = true;
+                stick.release_move();
+                commanded_walk = false;
+                if (has_nav) reset_nav_track();
+                ctx.clock->sleep_s(0.16);
+                if (ctx.should_stop()) break;
+                if (auto settle_cap = ctx.frames->capture(); settle_cap.ok()) {
+                    const ArrivalCheck recheck = check_arrival_state(ctx, settle_cap.value.view(), cfg.target_name);
+                    if (recheck == ArrivalCheck::Arrived) {
+                        res.arrived = true;
+                        res.elapsed_s = ctx.clock->now_s() - started;
+                        res.message = "近距刹停复核已到达目标附近";
+                        break;
+                    }
+                    if (recheck == ArrivalCheck::WrongDialogue) {
+                        res.arrived = false;
+                        res.elapsed_s = ctx.clock->now_s() - started;
+                        res.message = "当前已打开非目标友邻对话，中止寻路";
+                        break;
+                    }
+                }
+                prev_frame = {};
+                continue;
+            }
+
             if (!walking) walk_started_t = now;
             if (stick.walk_forward(1.0)) {
                 commanded_walk = true;
@@ -938,7 +1545,6 @@ AutoNavigateResult run_auto_navigate_with_nav(TaskContext& ctx,
                     last_steer_dx = dx;
                 }
             }
-            if (by >= 320.0) suppress_sprint_until = now + 4.5;
             if (cfg.allow_sprint && !sprinting && by < 275.0 &&
                 (now - walk_started_t) >= 1.1 && now >= suppress_sprint_until) {
                 (void)stick.tap_slot("sprint_button", 0.04, true);

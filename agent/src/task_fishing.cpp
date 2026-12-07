@@ -1,11 +1,14 @@
 #include "petit/tasks.hpp"
+#include "petit/tasks_v2.hpp"
 #include "task_internal.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 
 #include "petit/json_lite.hpp"
+#include "petit/water_vision.hpp"
 
 namespace petit {
 
@@ -185,7 +188,288 @@ bool retract_cast_and_wait(TaskContext& ctx) {
     return false;
 }
 
+std::string strip_radiant_markers(std::string_view raw) {
+    std::string s(raw);
+    static constexpr std::array<std::string_view, 12> kMarkers = {
+        "的焕彩个体", "焕彩个体", "（焕彩）", "(焕彩)", "【焕彩】", "[焕彩]",
+        "（焕彩", "(焕彩", "【焕彩", "[焕彩", "·焕彩", "•焕彩",
+    };
+    std::size_t cut = s.size();
+    for (std::string_view mk : kMarkers) {
+        if (const std::size_t pos = s.find(mk); pos != std::string::npos && pos < cut) {
+            cut = pos;
+        }
+    }
+    // 兜底剥离尾部裸「焕彩」（如 "青鱼 焕彩" / "青鱼焕彩"），但绝不触碰「炫彩」。
+    if (const std::size_t pos = s.find("焕彩"); pos != std::string::npos && pos < cut) {
+        cut = pos;
+    }
+    s.resize(cut);
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) {
+        s.pop_back();
+    }
+    return s;
+}
+
+std::optional<std::string> extract_descriptive_dialogue_name(std::string_view core) {
+    static constexpr std::array<std::string_view, 7> kCues = {
+        "第一次钓到了", "钓到了", "钓上了", "捕获了", "竟然是少见的", "是少见的", "……是",
+    };
+    std::size_t after_cue = std::string_view::npos;
+    for (std::string_view cue : kCues) {
+        if (const std::size_t p = core.rfind(cue); p != std::string_view::npos) {
+            const std::size_t end = p + cue.size();
+            if (after_cue == std::string_view::npos || end > after_cue) {
+                after_cue = end;
+            }
+        }
+    }
+    if (after_cue == std::string_view::npos || after_cue >= core.size()) {
+        return std::nullopt;
+    }
+
+    std::string_view tail = core.substr(after_cue);
+    static constexpr std::array<std::string_view, 6> kStops = {"。", "！", "？", "!", "?", "\n"};
+    std::size_t stop_pos = tail.size();
+    for (std::string_view st : kStops) {
+        if (const std::size_t p = tail.find(st); p != std::string_view::npos && p < stop_pos) {
+            stop_pos = p;
+        }
+    }
+    tail = tail.substr(0, stop_pos);
+
+    // 形容词修饰句（如 "喜欢啃食螺蛳的青鱼" / "神秘的星海荧光鱼"）取最后一个「的」或「是」后的鱼种名。
+    std::size_t split_after = 0;
+    if (const std::size_t p_de = tail.rfind("的"); p_de != std::string_view::npos) {
+        split_after = std::max(split_after, p_de + std::string_view("的").size());
+    }
+    if (const std::size_t p_shi = tail.rfind("是"); p_shi != std::string_view::npos) {
+        split_after = std::max(split_after, p_shi + std::string_view("是").size());
+    }
+    if (split_after > 0 && split_after < tail.size()) {
+        const std::string cand(tail.substr(split_after));
+        if (auto name = extract_catch_name({cand}, /*dialogue_only=*/false); name.has_value()) {
+            return name;
+        }
+    }
+    const std::string whole(tail);
+    return extract_catch_name({whole}, /*dialogue_only=*/false);
+}
+
 } // namespace
+
+bool is_radiant_catch_text(const std::vector<std::string>& texts) {
+    std::string joined;
+    for (const auto& t : texts) {
+        joined += t;
+    }
+    if (joined.empty()) return false;
+    // 严格匹配「焕彩」，绝不将鱼种名「薄荷炫彩灯鱼」中的「炫彩」误判为焕彩个体。
+    return joined.find("焕彩个体") != std::string::npos ||
+           joined.find("焕发了新光彩") != std::string::npos ||
+           joined.find("焕彩") != std::string::npos;
+}
+
+CatchOcrInfo extract_catch_info(const std::vector<std::string>& texts, bool dialogue_only) {
+    CatchOcrInfo info{};
+    if (texts.empty()) return info;
+    info.is_radiant = is_radiant_catch_text(texts);
+
+    std::vector<std::string> cleaned_lines;
+    cleaned_lines.reserve(texts.size());
+    std::string joined;
+    for (const auto& t : texts) {
+        const std::string stripped = strip_radiant_markers(t);
+        if (!stripped.empty()) {
+            cleaned_lines.push_back(stripped);
+            joined += stripped;
+        }
+    }
+    if (cleaned_lines.empty()) {
+        return info;
+    }
+
+    if (dialogue_only) {
+        // 1. 优先保留显式括号渔获名（如「星光鲤」），兼容既有单测与常规句式。
+        const bool has_bracket =
+            joined.find("「") != std::string::npos || joined.find("『") != std::string::npos ||
+            joined.find("【") != std::string::npos || joined.find("《") != std::string::npos;
+        if (has_bracket) {
+            if (auto bracket = extract_catch_name(cleaned_lines, /*dialogue_only=*/true);
+                bracket.has_value() && bracket->find("焕彩") == std::string::npos) {
+                info.name = std::move(bracket);
+                return info;
+            }
+        }
+        // 2. 形容词修饰句与焕彩句式（如 "钓到了喜欢啃食螺蛳的青鱼的焕彩个体"）优先取尾句鱼种名。
+        if (auto tail = extract_descriptive_dialogue_name(joined);
+            tail.has_value() && tail->find("焕彩") == std::string::npos) {
+            info.name = std::move(tail);
+            return info;
+        }
+        // 3. 回退通用前缀剥离（如 "+1 虹鳟鱼" / "获得 蓝鳍金枪鱼 1条"）。
+        if (auto direct = extract_catch_name(cleaned_lines, /*dialogue_only=*/true);
+            direct.has_value() && direct->find("焕彩") == std::string::npos) {
+            info.name = std::move(direct);
+            return info;
+        }
+        return info;
+    }
+
+    if (auto toast_name = extract_catch_name(cleaned_lines, /*dialogue_only=*/false);
+        toast_name.has_value() && toast_name->find("焕彩") == std::string::npos) {
+        info.name = std::move(toast_name);
+    }
+    return info;
+}
+
+bool is_pre_eat_hud_ready(TaskContext& ctx, const ImageView& frame, bool require_idle_hud) {
+    if (frame.empty() || ctx.mapper == nullptr) {
+        return false;
+    }
+    if (is_map_overlay_frame(frame)) {
+        return false;
+    }
+    if (detect_incoming_call_popup(frame, *ctx.mapper).has_value()) {
+        return false;
+    }
+    if (ctx.dialogue != nullptr && ctx.dialogue->detect(frame, *ctx.mapper).has_value()) {
+        return false;
+    }
+    if (DialogueDetector::has_cream_bubble_body(frame, *ctx.mapper)) {
+        return false;
+    }
+    if (require_idle_hud && ctx.hud_probe != nullptr && !ctx.hud_probe->is_idle_hud(frame, *ctx.mapper)) {
+        return false;
+    }
+    if (ctx.bite != nullptr && ctx.bite->detect(frame, *ctx.mapper).has_value()) {
+        return false;
+    }
+    return true;
+}
+
+bool retract_if_line_still_active(TaskContext& ctx,
+                                  const ImageView& ref_frame,
+                                  double settle_s,
+                                  Image* out_live_frame) {
+    if (ctx.frames == nullptr || ctx.touch == nullptr || ctx.clock == nullptr ||
+        ctx.mapper == nullptr || ctx.hud_probe == nullptr || ref_frame.empty()) {
+        return false;
+    }
+    if (ctx.hud_probe->is_idle_hud(ref_frame, *ctx.mapper)) {
+        return false;
+    }
+    if (settle_s > 0.0) {
+        ctx.clock->sleep_s(settle_s);
+    }
+    if (ctx.should_stop()) {
+        return false;
+    }
+    auto live = ctx.frames->capture();
+    if (!live.ok()) {
+        return false;
+    }
+    if (out_live_frame != nullptr) {
+        *out_live_frame = live.value.clone();
+    }
+    if (!ctx.hud_probe->is_idle_hud(live.value.view(), *ctx.mapper)) {
+        (void)retract_cast_and_wait(ctx);
+        if (out_live_frame != nullptr && !ctx.should_stop()) {
+            if (auto after = ctx.frames->capture(); after.ok()) {
+                *out_live_frame = std::move(after.value);
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+AutoEatResult run_safe_eat_guarded(TaskContext& ctx,
+                                   const AutoEatConfig& cfg,
+                                   bool force_attempt,
+                                   double pre_eat_timeout_s,
+                                   double pre_eat_settle_s,
+                                   bool* out_pre_check_blocked) {
+    if (out_pre_check_blocked != nullptr) {
+        *out_pre_check_blocked = false;
+    }
+    AutoEatResult res{};
+    if (ctx.frames == nullptr || ctx.touch == nullptr || ctx.clock == nullptr ||
+        ctx.mapper == nullptr || ctx.food == nullptr) {
+        res.outcome = EatOutcome::CaptureFailed;
+        res.message = "TaskContext 缺少必要依赖";
+        return res;
+    }
+
+    const double deadline = ctx.clock->now_s() + std::max(0.0, pre_eat_timeout_s);
+    const double poll_step = std::clamp(cfg.poll_interval_s, 0.10, 0.20);
+    bool hud_ready = false;
+
+    while (!ctx.should_stop()) {
+        if (detail::poll_thermal_and_check_pause(ctx)) {
+            res.outcome = EatOutcome::ThermalPaused;
+            res.message = "温控暂停，停止补食";
+            return res;
+        }
+        auto cap = ctx.frames->capture();
+        if (!cap.ok()) {
+            res.outcome = EatOutcome::CaptureFailed;
+            res.message = cap.error;
+            return res;
+        }
+        const ImageView fv = cap.value.view();
+        if (is_pre_eat_hud_ready(ctx, fv, /*require_idle_hud=*/true)) {
+            if (pre_eat_settle_s > 0.0) {
+                ctx.clock->sleep_s(pre_eat_settle_s);
+                if (ctx.should_stop()) {
+                    res.outcome = EatOutcome::Stopped;
+                    res.message = "已手动停止补食";
+                    return res;
+                }
+                auto rechk = ctx.frames->capture();
+                if (!rechk.ok()) {
+                    res.outcome = EatOutcome::CaptureFailed;
+                    res.message = rechk.error;
+                    return res;
+                }
+                if (is_pre_eat_hud_ready(ctx, rechk.value.view(), /*require_idle_hud=*/true)) {
+                    hud_ready = true;
+                    break;
+                }
+            } else {
+                hud_ready = true;
+                break;
+            }
+        } else if (dismiss_overeat_confirm(ctx, fv)) {
+            res.outcome = EatOutcome::OvereatDismissed;
+            res.overeat_cancelled = true;
+            res.message = "进食前清理过饱确认弹窗";
+            return res;
+        }
+
+        const double rem = deadline - ctx.clock->now_s();
+        if (rem <= 0.0) {
+            break;
+        }
+        ctx.clock->sleep_s(std::min(poll_step, rem));
+    }
+
+    if (ctx.should_stop()) {
+        res.outcome = EatOutcome::Stopped;
+        res.message = "已手动停止补食";
+        return res;
+    }
+    if (!hud_ready) {
+        if (out_pre_check_blocked != nullptr) {
+            *out_pre_check_blocked = true;
+        }
+        res.outcome = EatOutcome::NotNeeded;
+        res.message = "进食前等待空闲主界面超时（仍在使用工具或存在界面遮挡），本次跳过补食";
+        detail::emit_warn(ctx, res.message);
+        return res;
+    }
+    return run_auto_eat(ctx, cfg, force_attempt);
+}
 
 ReelResult run_reel_loop(TaskContext& ctx,
                          const FixedFishingConfig& cfg,
@@ -335,23 +619,35 @@ FixedFishingResult run_fixed_fishing(TaskContext& ctx, const FixedFishingConfig&
     const Point cont_pt = ctx.mapper->point("dialogue_continue");
     IlluminantCache illum_cache(IlluminantCache::kDefaultRefreshIntervalS);
     int consecutive_eat_failures = 0;
+    int radiant_catches = 0;
     double last_call_check_t = -1e9;
     detail::emit_info(ctx, "开始定点钓鱼：目标 " + std::to_string(max_casts) + " 竿，自动瞄准=" +
                                std::string(cfg.auto_aim ? "开" : "关") + "，ONNX=" +
                                std::string((cfg.use_onnx && ctx.nn_detect != nullptr) ? "就绪" : "纯视觉") +
                                "，自动补食=" + std::string(cfg.auto_eat ? "开" : "关"));
 
-    auto try_fallback_eat = [&](bool force) -> std::optional<FishingStopReason> {
+    auto try_fallback_eat = [&](bool force, const ImageView& ref_frame = {}) -> std::optional<FishingStopReason> {
         if (!cfg.auto_eat || ctx.food == nullptr) {
             return FishingStopReason::OutOfStaminaNoFood;
         }
         if (consecutive_eat_failures >= cfg.max_eat_attempts) {
             return FishingStopReason::EatCircuitBroken;
         }
+        ctx.touch->release_all();
+        if (!ref_frame.empty()) {
+            (void)retract_if_line_still_active(ctx, ref_frame, 0.18);
+        }
         AutoEatConfig ecfg{};
         ecfg.max_eat_attempts = cfg.max_eat_attempts;
-        const AutoEatResult er = run_auto_eat(ctx, ecfg, force);
+        bool pre_blocked = false;
+        const AutoEatResult er = run_safe_eat_guarded(ctx, ecfg, force, 2.6, 0.12, &pre_blocked);
         res.eat_attempts += er.attempts;
+        if (pre_blocked) {
+            if (force) {
+                ++consecutive_eat_failures;
+            }
+            return std::nullopt;
+        }
         switch (er.outcome) {
         case EatOutcome::AteRestored:
         case EatOutcome::OvereatDismissed:
@@ -376,11 +672,14 @@ FixedFishingResult run_fixed_fishing(TaskContext& ctx, const FixedFishingConfig&
     auto record_catch = [&](const ReelResult& rr) {
         ++res.total_catches;
         std::optional<std::string> fish_name;
+        bool caught_radiant = false;
         if (rr.outcome == ReelOutcome::NewCatch) {
             ++res.new_catches;
             if (cfg.ocr_catch_name && !rr.dialogue_frame.empty()) {
                 const auto dtexts = ocr_texts(ctx, rr.dialogue_frame.view(), ctx.mapper->roi("dialogue_text"));
-                fish_name = extract_catch_name(dtexts, /*dialogue_only=*/true);
+                const CatchOcrInfo info = extract_catch_info(dtexts, /*dialogue_only=*/true);
+                fish_name = info.name;
+                caught_radiant = caught_radiant || info.is_radiant;
             }
             // 至多点击 8 次关闭新图鉴气泡，直到空闲 HUD 恢复或对话连续两次消失。
             int clear_cnt = 0;
@@ -405,7 +704,9 @@ FixedFishingResult run_fixed_fishing(TaskContext& ctx, const FixedFishingConfig&
                 auto c = ctx.frames->capture();
                 if (c.ok()) {
                     const auto ttexts = ocr_texts(ctx, c.value.view(), ctx.mapper->roi("catch_toast"));
-                    fish_name = extract_catch_name(ttexts, /*dialogue_only=*/false);
+                    const CatchOcrInfo info = extract_catch_info(ttexts, /*dialogue_only=*/false);
+                    fish_name = info.name;
+                    caught_radiant = caught_radiant || info.is_radiant;
                 }
             }
         } else {
@@ -414,17 +715,24 @@ FixedFishingResult run_fixed_fishing(TaskContext& ctx, const FixedFishingConfig&
                 auto c = ctx.frames->capture();
                 if (c.ok()) {
                     const auto ttexts = ocr_texts(ctx, c.value.view(), ctx.mapper->roi("catch_toast"));
-                    fish_name = extract_catch_name(ttexts, /*dialogue_only=*/false);
+                    const CatchOcrInfo info = extract_catch_info(ttexts, /*dialogue_only=*/false);
+                    fish_name = info.name;
+                    caught_radiant = caught_radiant || info.is_radiant;
                 }
             }
         }
         if (fish_name.has_value()) {
             res.harvest_counts[*fish_name] += 1;
         }
+        if (caught_radiant) {
+            ++radiant_catches;
+        }
         const std::string tag_new = (rr.outcome == ReelOutcome::NewCatch) ? "（新图鉴！）" : "";
+        const std::string tag_rad = caught_radiant ? "【焕彩】" : "";
         const std::string fname = fish_name.value_or("未知渔获");
         detail::emit_ok(ctx, "第 " + std::to_string(res.casts_attempted) + "/" + std::to_string(max_casts) +
-                                 " 竿上鱼：" + fname + tag_new + "｜累计上鱼 " + std::to_string(res.total_catches) +
+                                 " 竿上鱼：" + fname + tag_rad + tag_new + "｜累计上鱼 " +
+                                 std::to_string(res.total_catches) +
                                  " / 咬钩超时 " + std::to_string(res.bite_timeouts) +
                                  " / 脱钩超时 " + std::to_string(res.reel_timeouts) +
                                  " / 红线 " + std::to_string(res.red_events) +
@@ -575,7 +883,7 @@ FixedFishingResult run_fixed_fishing(TaskContext& ctx, const FixedFishingConfig&
                     break;
                 }
                 if (is_no_stamina_texts(ttexts)) {
-                    if (const auto stop_r = try_fallback_eat(/*force=*/true); stop_r.has_value()) {
+                    if (const auto stop_r = try_fallback_eat(/*force=*/true, c.value.view()); stop_r.has_value()) {
                         res.reason = *stop_r;
                         should_abort = true;
                     } else {
@@ -602,7 +910,7 @@ FixedFishingResult run_fixed_fishing(TaskContext& ctx, const FixedFishingConfig&
                 if (after.ok() && ctx.food != nullptr) {
                     const auto fst = ctx.food->inspect(after.value.view(), *ctx.mapper);
                     if (fst.hunger_zero || fst.low_stamina_toast) {
-                        if (const auto stop_r = try_fallback_eat(/*force=*/true); stop_r.has_value()) {
+                        if (const auto stop_r = try_fallback_eat(/*force=*/true, after.value.view()); stop_r.has_value()) {
                             res.reason = *stop_r;
                             break;
                         }
@@ -715,7 +1023,7 @@ FixedFishingResult run_fixed_fishing(TaskContext& ctx, const FixedFishingConfig&
             if (c.ok() && ctx.food != nullptr) {
                 const auto fst = ctx.food->inspect(c.value.view(), *ctx.mapper);
                 if (fst.hunger_zero || fst.low_stamina_toast) {
-                    if (const auto stop_r = try_fallback_eat(/*force=*/true); stop_r.has_value()) {
+                    if (const auto stop_r = try_fallback_eat(/*force=*/true, c.value.view()); stop_r.has_value()) {
                         res.reason = *stop_r;
                         break;
                     }
@@ -776,6 +1084,10 @@ FixedFishingResult run_fixed_fishing(TaskContext& ctx, const FixedFishingConfig&
     }
     ctx.touch->release_all();
     res.summary = format_harvest_summary(res.harvest_counts, res.total_catches);
+    if (radiant_catches > 0) {
+        if (!res.summary.empty()) res.summary += "｜";
+        res.summary += "【焕彩】×" + std::to_string(radiant_catches);
+    }
     if (res.message.empty()) {
         res.message = detail::fishing_stop_reason_cn(res.reason);
     }

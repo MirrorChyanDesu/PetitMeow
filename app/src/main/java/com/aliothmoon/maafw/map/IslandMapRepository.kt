@@ -10,6 +10,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.intOrNull
 import timber.log.Timber
@@ -25,6 +26,7 @@ import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.time.Instant
+import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.UUID
@@ -38,6 +40,38 @@ import kotlin.math.max
 data class ImportedIslandResult(
     val islandId: String,
     val importedFiles: List<String>,
+)
+
+/**
+ * 岛屿全景缓存轻量校验戳（仅读取 `pano_meta.json` 与 `pano_rect.png` 文件元信息，不解码像素）。
+ */
+data class PanoCacheStamp(
+    val islandId: String,
+    val metaUpdatedAt: Long = 0L,
+    val panoFileLastModified: Long = 0L,
+    val panoFileLength: Long = 0L,
+    val panoW: Int = 0,
+    val panoH: Int = 0,
+) {
+    /** 判断磁盘元数据、文件时间/长度或全景原始尺寸是否相较 [previous] 发生变化。 */
+    fun hasChangedSince(previous: PanoCacheStamp?): Boolean {
+        if (previous == null) return true
+        if (islandId != previous.islandId) return true
+        if (metaUpdatedAt != previous.metaUpdatedAt) return true
+        if (panoFileLastModified != previous.panoFileLastModified) return true
+        if (panoFileLength != previous.panoFileLength) return true
+        if (panoW > 0 && panoH > 0 && (panoW != previous.panoW || panoH != previous.panoH)) {
+            return true
+        }
+        return false
+    }
+}
+
+/** 解码后的全景图及其原始未下采样像素尺寸。 */
+internal data class DecodedPanorama(
+    val bitmap: Bitmap,
+    val sourceWidth: Int,
+    val sourceHeight: Int,
 )
 
 /**
@@ -129,7 +163,7 @@ class IslandMapRepository(
         return if (decoded.gameDay == expectedGameDay) {
             decoded
         } else {
-            DailyProgress(gameDay = expectedGameDay, completedIds = emptySet())
+            DailyProgress(gameDay = expectedGameDay, completedIds = emptySet(), shakenIds = emptyList())
         }
     }
 
@@ -163,11 +197,107 @@ class IslandMapRepository(
     fun loadMinimapState(islandId: String): MinimapStateSnapshot? {
         val dir = islandDirOrNull(islandId) ?: return null
         val file = File(dir, FILE_MINIMAP_STATE)
+        return readMinimapStateFile(file, logIslandId = islandId)
+    }
+
+    /**
+     * 扫描 `<piRoot>/cache/islands/` 下所有安全子目录的 `minimap_state.json`，
+     * 返回当前磁盘上的 `(maxUpdatedAtMs, maxLastModified)` 水位线（无任何快照时返回 `0L to Long.MIN_VALUE`）。
+     * 用于在手动选岛或导入新岛时定格历史快照水位，防止旧的静态 `phase="ready"` 兄弟岛反向劫持当前视图。
+     */
+    fun readMaxMinimapWatermark(): Pair<Long, Long> {
+        val root = islandsRootOrNull() ?: return 0L to Long.MIN_VALUE
+        if (!root.isDirectory) return 0L to Long.MIN_VALUE
+        var maxUpdatedAtMs = 0L
+        var maxLastModified = Long.MIN_VALUE
+        for (dir in root.listFiles().orEmpty()) {
+            val dirName = dir.name
+            if (dirName.startsWith(".") || !dir.isDirectory || !isSafeIslandId(dirName)) continue
+            val stateFile = File(dir, FILE_MINIMAP_STATE)
+            if (!stateFile.isFile) continue
+            val mtime = stateFile.lastModified()
+            if (mtime > maxLastModified) {
+                maxLastModified = mtime
+            }
+            val parsed = readMinimapStateFile(stateFile, logIslandId = dirName) ?: continue
+            if (parsed.updatedAtMs > maxUpdatedAtMs) {
+                maxUpdatedAtMs = parsed.updatedAtMs
+            }
+        }
+        return maxUpdatedAtMs to maxLastModified
+    }
+
+    /**
+     * 读取当前岛屿及同级岛屿目录中最新活跃的 `minimap_state.json`。
+     *
+     * C++20 Agent 将每个岛屿的实时快照写入各自的 `cache/islands/<island_id>/minimap_state.json`，
+     * 跨岛切换或首次新建 `isle_<dhash>` 缓存目录时需轻量扫描同级安全目录：
+     * 结合当前岛基线与选岛时刻水位线 `[minSiblingUpdatedAtMs, minSiblingFileMtimeMs]`，
+     * 仅对 `lastModified() >= effMinMtime` 的同级文件解析 JSON，并在其 `updatedAtMs > effMinUpdatedAt` 且
+     * 处于活跃态（`status != "idle" || phase == "ready"`）时返回该同级快照（保证 `islandId` 非空且安全）。
+     */
+    fun loadLatestActiveMinimapState(
+        currentIslandId: String,
+        minSiblingUpdatedAtMs: Long = 0L,
+        minSiblingFileMtimeMs: Long = Long.MIN_VALUE,
+    ): MinimapStateSnapshot? {
+        val currentFile = islandDirOrNull(currentIslandId)?.let { File(it, FILE_MINIMAP_STATE) }
+        val currentSnap = if (currentFile != null) {
+            readMinimapStateFile(currentFile, logIslandId = currentIslandId)
+        } else {
+            null
+        }
+        val currentFileMtime = if (currentSnap != null && currentFile != null) {
+            currentFile.lastModified()
+        } else {
+            Long.MIN_VALUE
+        }
+        val baselineUpdatedAtMs = currentSnap?.updatedAtMs ?: 0L
+        val effMinUpdatedAt = maxOf(baselineUpdatedAtMs, minSiblingUpdatedAtMs)
+        val effMinMtime = maxOf(currentFileMtime, minSiblingFileMtimeMs)
+
+        val root = islandsRootOrNull() ?: return currentSnap
+        if (!root.isDirectory) return currentSnap
+
+        var bestSibling: MinimapStateSnapshot? = null
+        var bestUpdatedAtMs = effMinUpdatedAt
+        var bestFileMtime = effMinMtime
+
+        for (dir in root.listFiles().orEmpty()) {
+            val dirName = dir.name
+            if (dirName == currentIslandId || dirName.startsWith(".") || !dir.isDirectory) continue
+            if (!isSafeIslandId(dirName)) continue
+            val candidateFile = File(dir, FILE_MINIMAP_STATE)
+            if (!candidateFile.isFile) continue
+            val mtime = candidateFile.lastModified()
+            // 仅按文件 mtime 轻量剪枝：严格早于基线/水位线的历史目录无需读取 JSON
+            if (mtime < effMinMtime) continue
+            val parsed = readMinimapStateFile(candidateFile, logIslandId = dirName) ?: continue
+            val isActive = !parsed.status.equals("idle", ignoreCase = true) ||
+                parsed.phase.equals(PanoCacheTracker.PHASE_READY, ignoreCase = true)
+            if (!isActive) continue
+            if (parsed.updatedAtMs <= effMinUpdatedAt) continue
+            val beatsBest = bestSibling == null ||
+                parsed.updatedAtMs > bestUpdatedAtMs ||
+                (parsed.updatedAtMs == bestUpdatedAtMs && mtime > bestFileMtime)
+            if (beatsBest) {
+                val normalizedId = parsed.islandId.trim()
+                    .takeIf { it.isNotEmpty() && isSafeIslandId(it) }
+                    ?: dirName
+                bestSibling = if (parsed.islandId == normalizedId) parsed else parsed.copy(islandId = normalizedId)
+                bestUpdatedAtMs = parsed.updatedAtMs
+                bestFileMtime = mtime
+            }
+        }
+        return bestSibling ?: currentSnap
+    }
+
+    private fun readMinimapStateFile(file: File, logIslandId: String): MinimapStateSnapshot? {
         if (!file.isFile) return null
         return runCatching {
             json.decodeFromString(MinimapStateSnapshot.serializer(), file.readText(Charsets.UTF_8))
         }.onFailure {
-            Timber.w(it, "Failed to parse %s for island %s", FILE_MINIMAP_STATE, islandId)
+            Timber.w(it, "Failed to parse %s for island %s", FILE_MINIMAP_STATE, logIslandId)
         }.getOrNull()
     }
 
@@ -205,13 +335,42 @@ class IslandMapRepository(
     }
 
     /**
+     * 轻量读取指定岛屿的全景缓存校验戳（`pano_meta.json` 更新时间/分辨率 + `pano_rect.png` 文件属性）。
+     * 用于 4Hz 轮询中低开销检测建图/增量更新导致的磁盘全景替换，不触发 PNG 像素解码。
+     */
+    fun readPanoCacheStamp(islandId: String): PanoCacheStamp? {
+        val dir = islandDirOrNull(islandId) ?: return null
+        if (!dir.isDirectory) return null
+        val metaFile = File(dir, FILE_PANO_META)
+        val panoFile = File(dir, FILE_PANO_RECT)
+        if (!metaFile.isFile && !panoFile.isFile) return null
+        val meta = if (metaFile.isFile) readMetaFile(metaFile, fallbackId = islandId) else null
+        val metaUpdatedAt = parseMetaUpdatedAtEpochSec(meta?.updatedAt.orEmpty())
+        val panoLastMod = if (panoFile.isFile) panoFile.lastModified() else 0L
+        val panoLen = if (panoFile.isFile) panoFile.length() else 0L
+        return PanoCacheStamp(
+            islandId = islandId,
+            metaUpdatedAt = metaUpdatedAt,
+            panoFileLastModified = panoLastMod,
+            panoFileLength = panoLen,
+            panoW = meta?.panoW ?: 0,
+            panoH = meta?.panoH ?: 0,
+        )
+    }
+
+    /**
      * OOM 安全解码 `pano_rect.png`：先探测尺寸，再以 2 的幂 `inSampleSize` 缩放至最长边 `<= maxSidePx`。
      * 使用 `RGB_565` 降低约一半显存占用（小地图底图无透明需求）。
      */
     fun decodePanoramaBitmap(
         islandId: String,
         maxSidePx: Int = MAX_PANO_SIDE_PX,
-    ): Bitmap? {
+    ): Bitmap? = decodePanoramaWithBounds(islandId, maxSidePx)?.bitmap
+
+    internal fun decodePanoramaWithBounds(
+        islandId: String,
+        maxSidePx: Int = MAX_PANO_SIDE_PX,
+    ): DecodedPanorama? {
         val dir = islandDirOrNull(islandId) ?: return null
         val file = File(dir, FILE_PANO_RECT)
         if (!file.isFile) return null
@@ -227,7 +386,8 @@ class IslandMapRepository(
             inPreferredConfig = Bitmap.Config.RGB_565
         }
         return try {
-            BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
+            val bmp = BitmapFactory.decodeFile(file.absolutePath, decodeOpts) ?: return null
+            DecodedPanorama(bitmap = bmp, sourceWidth = outW, sourceHeight = outH)
         } catch (oom: OutOfMemoryError) {
             Timber.e(oom, "OOM decoding panorama for island %s (%dx%d)", islandId, outW, outH)
             null
@@ -467,6 +627,7 @@ class IslandMapRepository(
                     originPxY = (element["origin_px_y"] as? JsonPrimitive)?.floatOrNull ?: 0f,
                     panoW = (element["pano_w"] as? JsonPrimitive)?.intOrNull?.coerceAtLeast(0) ?: 0,
                     panoH = (element["pano_h"] as? JsonPrimitive)?.intOrNull?.coerceAtLeast(0) ?: 0,
+                    useSphericalUnwarp = (element["use_spherical_unwarp"] as? JsonPrimitive)?.booleanOrNull ?: false,
                     updatedAt = updated,
                 )
             } else {
@@ -701,5 +862,18 @@ class IslandMapRepository(
         /** Matches C++ `compute_game_day_key_utc8`: rolls over daily at 06:00 UTC+8. */
         fun computeGameDayKeyUtc8(epochSec: Long = Instant.now().epochSecond): String =
             GAME_DAY_FORMATTER.format(Instant.ofEpochSecond(epochSec + GAME_DAY_OFFSET_SECONDS))
+
+        /**
+         * 将 `pano_meta.json` 的 `updated_at`（支持 Unix epoch 秒与 ISO-8601 UTC/带偏移字符串）
+         * 统一转换为 Unix epoch 秒，便于与 C++20 `minimap_state.json::pano_updated_at` 精确对齐。
+         */
+        fun parseMetaUpdatedAtEpochSec(raw: String): Long {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return 0L
+            trimmed.toLongOrNull()?.let { return it }
+            return runCatching { Instant.parse(trimmed).epochSecond }
+                .recoverCatching { OffsetDateTime.parse(trimmed).toEpochSecond() }
+                .getOrDefault(0L)
+        }
     }
 }

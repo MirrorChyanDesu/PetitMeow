@@ -2,8 +2,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <map>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -13,38 +16,14 @@ namespace petit::nav {
 
 namespace {
 
-bool is_orange_arrow_pixel(std::uint8_t b, std::uint8_t g, std::uint8_t r) {
-    std::uint8_t h = 0, s = 0, v = 0;
-    bgr_to_hsv_pixel(b, g, r, h, s, v);
-    if (h < 6 || h > 21 || s < 160 || v < 175) {
-        return false;
-    }
-    // bgr_to_lab_pixel 返回 OpenCV float 约定 (a,b ∈ [-127,127])，+128 对齐 CV_8U 实测阈值。
-    double l = 0.0, a = 0.0, lb = 0.0;
-    bgr_to_lab_pixel(b, g, r, l, a, lb);
-    return (a + 128.0) >= 139.0 && (lb + 128.0) >= 162.0;
-}
-
 bool is_dynamic_water_pixel(std::uint8_t b, std::uint8_t g, std::uint8_t r) {
     std::uint8_t h = 0, s = 0, v = 0;
     bgr_to_hsv_pixel(b, g, r, h, s, v);
     return h >= 85 && h <= 130 && s >= 55 && v >= 45;
 }
 
-std::string trim_copy(std::string_view sv) {
-    while (!sv.empty() && (sv.front() == ' ' || sv.front() == '\t' || sv.front() == '\r' || sv.front() == '\n')) {
-        sv.remove_prefix(1);
-    }
-    while (!sv.empty() && (sv.back() == ' ' || sv.back() == '\t' || sv.back() == '\r' || sv.back() == '\n')) {
-        sv.remove_suffix(1);
-    }
-    return std::string(sv);
-}
-
 Image ensure_gray8_local(const ImageView& view) {
-    if (view.empty()) {
-        return {};
-    }
+    if (view.empty()) return {};
     return (view.channels() == 1) ? Image::from_view(view) : to_gray8(view);
 }
 
@@ -75,15 +54,11 @@ double patch_zncc(const ImageView& prev_g,
             ++cnt;
         }
     }
-    if (cnt < 9) {
-        return -1.0;
-    }
+    if (cnt < 9) return -1.0;
     const double n = static_cast<double>(cnt);
     const double vp = spp - (sp * sp) / n;
     const double vq = sqq - (sq * sq) / n;
-    if (vp <= 16.0 || vq <= 16.0) {
-        return -1.0;
-    }
+    if (vp <= 16.0 || vq <= 16.0) return -1.0;
     return std::clamp((spq - (sp * sq) / n) / std::sqrt(vp * vq), -1.0, 1.0);
 }
 
@@ -100,9 +75,7 @@ Rigid2D fit_rigid_2d(const std::vector<std::pair<Vec2d, Vec2d>>& pairs,
                      const std::vector<std::size_t>& indices,
                      Vec2d img_center) {
     Rigid2D out{};
-    if (indices.empty()) {
-        return out;
-    }
+    if (indices.empty()) return out;
     double pmx = 0.0, pmy = 0.0, qmx = 0.0, qmy = 0.0;
     for (std::size_t i : indices) {
         pmx += pairs[i].first.x;
@@ -127,14 +100,11 @@ Rigid2D fit_rigid_2d(const std::vector<std::pair<Vec2d, Vec2d>>& pairs,
         num += px * qy - py * qx;
     }
     double theta = 0.0;
-    if (std::hypot(num, den) > 1e-6) {
-        theta = std::atan2(num, den);
-    }
+    if (std::hypot(num, den) > 1e-6) theta = std::atan2(num, den);
     out.cos_t = std::cos(theta);
     out.sin_t = std::sin(theta);
     out.d_yaw_deg = normalize_angle_deg(theta * kRadToDeg);
 
-    // 换算到以画面中心为参考点的平移向量。
     const double rpx = out.cos_t * (pmx - img_center.x) - out.sin_t * (pmy - img_center.y);
     const double rpy = out.sin_t * (pmx - img_center.x) + out.cos_t * (pmy - img_center.y);
     out.tx = (qmx - img_center.x) - rpx;
@@ -143,8 +113,7 @@ Rigid2D fit_rigid_2d(const std::vector<std::pair<Vec2d, Vec2d>>& pairs,
 }
 
 double masked_gray_std(const ImageView& gray, const ImageView& mask, double* out_mean) {
-    double sum = 0.0;
-    double sum2 = 0.0;
+    double sum = 0.0, sum2 = 0.0;
     int cnt = 0;
     for (int y = 0; y < gray.height(); ++y) {
         const std::uint8_t* gr = gray.row(y);
@@ -168,231 +137,13 @@ double masked_gray_std(const ImageView& gray, const ImageView& mask, double* out
     return std::sqrt(var);
 }
 
+struct PatchSeed {
+    int px = 0;
+    int py = 0;
+    double tex_std = 0.0;
+};
+
 } // namespace
-
-std::vector<PlayerArrowHit> detect_all_map_player_arrows(const ImageView& map_bgr,
-                                                         double arrow_foot_offset_px) {
-    std::vector<PlayerArrowHit> hits;
-    if (map_bgr.empty()) {
-        return hits;
-    }
-    Image owned;
-    ImageView view = map_bgr;
-    if (map_bgr.channels() != 3) {
-        owned = to_bgr24(map_bgr);
-        view = owned.view();
-    }
-
-    const int w = view.width();
-    const int h = view.height();
-    Image mask(w, h, PixelFormat::Gray8, 0);
-    for (int y = 0; y < h; ++y) {
-        const std::uint8_t* sr = view.row(y);
-        std::uint8_t* mr = mask.row(y);
-        for (int x = 0; x < w; ++x) {
-            const std::uint8_t* p = sr + static_cast<std::size_t>(x) * 3u;
-            if (is_orange_arrow_pixel(p[0], p[1], p[2])) {
-                mr[x] = 255;
-            }
-        }
-    }
-
-    std::vector<std::uint8_t> visited(static_cast<std::size_t>(w) * static_cast<std::size_t>(h), 0);
-    static constexpr int kDx[8] = {-1, 0, 1, -1, 1, -1, 0, 1};
-    static constexpr int kDy[8] = {-1, -1, -1, 0, 0, 1, 1, 1};
-    std::vector<Point> pts;
-    pts.reserve(256);
-
-    for (int y = 0; y < h; ++y) {
-        for (int x = 0; x < w; ++x) {
-            const auto start_idx = static_cast<std::size_t>(y) * static_cast<std::size_t>(w) +
-                                   static_cast<std::size_t>(x);
-            if (mask.row(y)[x] == 0 || visited[start_idx] != 0) {
-                continue;
-            }
-            visited[start_idx] = 1;
-            pts.clear();
-            pts.push_back({x, y});
-            int min_x = x, max_x = x, min_y = y, max_y = y;
-            double sx = 0.0, sy = 0.0;
-
-            for (std::size_t head = 0; head < pts.size(); ++head) {
-                const Point p = pts[head];
-                sx += p.x;
-                sy += p.y;
-                min_x = std::min(min_x, p.x);
-                max_x = std::max(max_x, p.x);
-                min_y = std::min(min_y, p.y);
-                max_y = std::max(max_y, p.y);
-                for (int d = 0; d < 8; ++d) {
-                    const int nx = p.x + kDx[d];
-                    const int ny = p.y + kDy[d];
-                    if (nx < 0 || ny < 0 || nx >= w || ny >= h) {
-                        continue;
-                    }
-                    const auto nidx = static_cast<std::size_t>(ny) * static_cast<std::size_t>(w) +
-                                      static_cast<std::size_t>(nx);
-                    if (visited[nidx] == 0 && mask.row(ny)[nx] != 0) {
-                        visited[nidx] = 1;
-                        pts.push_back({nx, ny});
-                    }
-                }
-            }
-
-            const int area = static_cast<int>(pts.size());
-            if (area < 15 || area > 12000) {
-                continue;
-            }
-            const double cx = sx / static_cast<double>(area);
-            const double cy = sy / static_cast<double>(area);
-
-            double max_d2 = 0.0;
-            for (const Point& p : pts) {
-                const double dx = p.x - cx;
-                const double dy = p.y - cy;
-                max_d2 = std::max(max_d2, dx * dx + dy * dy);
-            }
-            if (max_d2 < 9.0) {
-                continue;
-            }
-            // 对距质心 >= 96% 最大半径的尖端像素取均值，抑制离散光栅化锯齿。
-            const double apex_thr2 = max_d2 * (0.96 * 0.96);
-            double ax_sum = 0.0, ay_sum = 0.0;
-            int apex_cnt = 0;
-            for (const Point& p : pts) {
-                const double dx = p.x - cx;
-                const double dy = p.y - cy;
-                if (dx * dx + dy * dy >= apex_thr2) {
-                    ax_sum += p.x;
-                    ay_sum += p.y;
-                    ++apex_cnt;
-                }
-            }
-            if (apex_cnt == 0) {
-                continue;
-            }
-            const double ax = ax_sum / static_cast<double>(apex_cnt);
-            const double ay = ay_sum / static_cast<double>(apex_cnt);
-            const double vx = ax - cx;
-            const double vy = ay - cy;
-            const double vlen = std::hypot(vx, vy);
-            if (vlen < 2.5) {
-                continue;
-            }
-            const double ux = vx / vlen;
-            const double uy = vy / vlen;
-
-            // 等腰三角形质心距顶点 ≈ 2/3 h，距底边中点 ≈ 1/3 h（比值 ~2.0），借此过滤方形/圆形橙标。
-            double max_fwd = 0.0;
-            double max_back = 0.0;
-            double max_lat = 0.0;
-            for (const Point& p : pts) {
-                const double dx = p.x - cx;
-                const double dy = p.y - cy;
-                const double proj = dx * ux + dy * uy;
-                const double lat = std::abs(-dx * uy + dy * ux);
-                max_fwd = std::max(max_fwd, proj);
-                max_back = std::max(max_back, -proj);
-                max_lat = std::max(max_lat, lat);
-            }
-            if (max_back < 1.0 || max_fwd < max_back * 1.15) {
-                continue;
-            }
-            const double asym = max_fwd / max_back;
-            const double height_est = max_fwd + max_back;
-            const double tri_area_est = max_lat * height_est; // 0.5 * (2*max_lat) * h
-            const double fill_ratio = (tri_area_est > 1.0)
-                                          ? (static_cast<double>(area) / tri_area_est)
-                                          : 0.0;
-            if (fill_ratio < 0.45 || fill_ratio > 1.55) {
-                continue;
-            }
-
-            // 正北坐标系：0° = -y，+90° = +x。
-            const double yaw_rad = std::atan2(ux, -uy);
-            const double yaw_deg = normalize_angle_deg(yaw_rad * kRadToDeg);
-            const double foot_x = cx - ux * arrow_foot_offset_px;
-            const double foot_y = cy - uy * arrow_foot_offset_px;
-
-            const double asym_score = std::clamp(1.0 - std::abs(asym - 2.0) / 1.5, 0.2, 1.0);
-            const double fill_score = std::clamp(1.0 - std::abs(fill_ratio - 1.0) / 0.8, 0.2, 1.0);
-
-            PlayerArrowHit hit{};
-            hit.centroid_px = {cx, cy};
-            hit.apex_px = {ax, ay};
-            hit.foot_px = {foot_x, foot_y};
-            hit.yaw_deg = yaw_deg;
-            hit.confidence = 0.55 * asym_score + 0.45 * fill_score;
-            hit.area_px = area;
-            hit.bbox_px = {min_x, min_y, max_x - min_x + 1, max_y - min_y + 1};
-            hits.push_back(std::move(hit));
-        }
-    }
-
-    std::sort(hits.begin(), hits.end(), [](const PlayerArrowHit& a, const PlayerArrowHit& b) {
-        return a.confidence > b.confidence;
-    });
-    return hits;
-}
-
-std::optional<PlayerArrowHit> detect_map_player_arrow(
-    const ImageView& map_bgr,
-    const NameOcrCallback& name_ocr_cb,
-    std::string_view self_player_name,
-    double arrow_foot_offset_px,
-    std::optional<Vec2d> predicted_px) {
-    auto hits = detect_all_map_player_arrows(map_bgr, arrow_foot_offset_px);
-    if (hits.empty()) {
-        return std::nullopt;
-    }
-
-    const std::string target_name = trim_copy(self_player_name);
-    if (hits.size() == 1u) {
-        if (name_ocr_cb) {
-            const Rect& b = hits[0].bbox_px;
-            const Rect roi = Rect{b.x - 60, b.y - 56, b.w + 120, 48}
-                                 .clamped(map_bgr.width(), map_bgr.height());
-            if (!roi.empty()) {
-                hits[0].matched_name = trim_copy(name_ocr_cb(map_bgr, roi));
-            }
-        }
-        return hits[0];
-    }
-
-    // 好友岛多人同屏：优先匹配头顶白字描边名字 OCR。
-    if (name_ocr_cb && !target_name.empty()) {
-        for (auto& h : hits) {
-            const Rect& b = h.bbox_px;
-            const Rect roi = Rect{b.x - 60, b.y - 56, b.w + 120, 48}
-                                 .clamped(map_bgr.width(), map_bgr.height());
-            if (roi.empty()) {
-                continue;
-            }
-            const std::string got = trim_copy(name_ocr_cb(map_bgr, roi));
-            h.matched_name = got;
-            if (!got.empty() && (got == target_name || got.find(target_name) != std::string::npos)) {
-                return h;
-            }
-        }
-    }
-
-    // 次选：距预测脚底位置最近的候选。
-    if (predicted_px.has_value()) {
-        std::size_t best_i = 0;
-        double best_d = 1e18;
-        for (std::size_t i = 0; i < hits.size(); ++i) {
-            const double d = std::hypot(hits[i].foot_px.x - predicted_px->x,
-                                        hits[i].foot_px.y - predicted_px->y);
-            if (d < best_d) {
-                best_d = d;
-                best_i = i;
-            }
-        }
-        return hits[best_i];
-    }
-
-    return hits.front();
-}
 
 Image VisualOdometry2D::build_valid_mask(const ImageView& frame) const {
     const int w = frame.width();
@@ -411,15 +162,11 @@ Image VisualOdometry2D::build_valid_mask(const ImageView& frame) const {
         const std::uint8_t* sr = is_bgr ? frame.row(y) : nullptr;
         const bool y_in_c = (y >= center_box.y && y < center_box.bottom());
         for (int x = mx; x < w - mx; ++x) {
-            if (y_in_c && x >= center_box.x && x < center_box.right()) {
-                continue;
-            }
+            if (y_in_c && x >= center_box.x && x < center_box.right()) continue;
             if (is_bgr) {
                 const std::uint8_t* p = sr + static_cast<std::size_t>(x) *
                                                  static_cast<std::size_t>(frame.channels());
-                if (is_dynamic_water_pixel(p[0], p[1], p[2])) {
-                    continue;
-                }
+                if (is_dynamic_water_pixel(p[0], p[1], p[2])) continue;
             }
             mr[x] = 255;
         }
@@ -431,19 +178,41 @@ VoObservation VisualOdometry2D::estimate(const ImageView& prev_frame,
                                          const ImageView& cur_frame) const {
     VoObservation obs{};
     if (prev_frame.empty() || cur_frame.empty()) {
+        obs.match_failed = true;
         return obs;
     }
-    const int w = std::min(prev_frame.width(), cur_frame.width());
-    const int h = std::min(prev_frame.height(), cur_frame.height());
-    if (w < 32 || h < 32) {
+    const int raw_w = std::min(prev_frame.width(), cur_frame.width());
+    const int raw_h = std::min(prev_frame.height(), cur_frame.height());
+    if (raw_w < 32 || raw_h < 32) {
+        obs.match_failed = true;
         return obs;
     }
 
-    const ImageView pv = prev_frame.subview({0, 0, w, h});
-    const ImageView cv = cur_frame.subview({0, 0, w, h});
-    const Image mask = build_valid_mask(pv);
-    const Image prev_g = ensure_gray8_local(pv);
-    const Image cur_g = ensure_gray8_local(cv);
+    // 大分辨率下采样至 <= 640x360 等效工作分辨率（兼顾吞吐与 32x32/48x48 空间分桶尺度）。
+    Image pv_work, cv_work;
+    double work_scale_x = 1.0;
+    double work_scale_y = 1.0;
+    if (raw_w > 640 || raw_h > 360) {
+        const double s = std::min(640.0 / static_cast<double>(raw_w), 360.0 / static_cast<double>(raw_h));
+        const int dw = std::max(32, static_cast<int>(std::lround(raw_w * s)));
+        const int dh = std::max(32, static_cast<int>(std::lround(raw_h * s)));
+        pv_work = resize(prev_frame.subview({0, 0, raw_w, raw_h}), dw, dh, InterpMode::Area);
+        cv_work = resize(cur_frame.subview({0, 0, raw_w, raw_h}), dw, dh, InterpMode::Area);
+        work_scale_x = static_cast<double>(dw) / static_cast<double>(raw_w);
+        work_scale_y = static_cast<double>(dh) / static_cast<double>(raw_h);
+    } else {
+        pv_work = Image::from_view(prev_frame.subview({0, 0, raw_w, raw_h}));
+        cv_work = Image::from_view(cur_frame.subview({0, 0, raw_w, raw_h}));
+    }
+
+    const int w = pv_work.width();
+    const int h = pv_work.height();
+    const double inv_sx = 1.0 / std::max(1e-6, work_scale_x);
+    const double inv_sy = 1.0 / std::max(1e-6, work_scale_y);
+
+    const Image mask = build_valid_mask(pv_work.view());
+    const Image prev_g = ensure_gray8_local(pv_work.view());
+    const Image cur_g = ensure_gray8_local(cv_work.view());
 
     double mean_p = 0.0, mean_c = 0.0;
     const double std_p = masked_gray_std(prev_g.view(), mask.view(), &mean_p);
@@ -451,7 +220,6 @@ VoObservation VisualOdometry2D::estimate(const ImageView& prev_frame,
     const double min_std = std::min(std_p, std_c);
     const double lap_p = median_laplacian_abs(prev_g.view(), mask.view());
     const double lap_c = median_laplacian_abs(cur_g.view(), mask.view());
-    // 兼顾稀疏纹理场景（例如雪地上的离散树影）：中位拉普拉斯可能偏低，结合标准差平滑评估。
     const double lap_score = std::clamp(
         (std::min(lap_p, lap_c) - cfg_.low_tex_laplacian) /
             std::max(1e-3, cfg_.high_tex_laplacian - cfg_.low_tex_laplacian),
@@ -459,14 +227,14 @@ VoObservation VisualOdometry2D::estimate(const ImageView& prev_frame,
     const double std_score = std::clamp((min_std - 3.5) / 18.0, 0.0, 1.0);
     obs.texture_score = (min_std < 3.5) ? 0.0 : std::clamp(0.55 * std_score + 0.45 * lap_score, 0.0, 1.0);
 
-    // 纯白雪地 / 近常数画面直接把 w_vo 置 0，交给运动学预测。
+    // 纯白雪地 / 近常数画面直接把 w_vo 置 0 且标为 match_failed，避免误判撞墙。
     if (obs.texture_score <= 0.02) {
         obs.w_vo = 0.0;
         obs.valid = false;
+        obs.match_failed = true;
         return obs;
     }
 
-    // 用均值填充掩膜外像素后执行 Hann 窗相位相关，避免 HUD/中心角色引入虚假零位移峰。
     Image mp(w, h, PixelFormat::Gray8, static_cast<std::uint8_t>(std::clamp(mean_p, 0.0, 255.0)));
     Image mc(w, h, PixelFormat::Gray8, static_cast<std::uint8_t>(std::clamp(mean_c, 0.0, 255.0)));
     for (int y = 0; y < h; ++y) {
@@ -488,81 +256,113 @@ VoObservation VisualOdometry2D::estimate(const ImageView& prev_frame,
     const int init_dx = pc.valid ? static_cast<int>(std::lround(pc.dx)) : 0;
     const int init_dy = pc.valid ? static_cast<int>(std::lround(pc.dy)) : 0;
 
-    // 多 patch 块匹配 + 确定性 RANSAC 2D 刚体拟合。
-    const int cols = std::max(2, cfg_.grid_cols);
-    const int rows = std::max(2, cfg_.grid_rows);
-    const int prad = std::clamp(cfg_.patch_radius, 4, std::min(w, h) / 6);
+    // 32x32（640x360 等效）空间分桶（每格 <= 3 块），防止单个高对比浮动 NPC/任务图标垄断 RANSAC。
+    const double scale640_x = static_cast<double>(w) / 640.0;
+    const double scale640_y = static_cast<double>(h) / 360.0;
+    const double scale640 = std::min(scale640_x, scale640_y);
+    const double cell32_w = std::max(8.0, static_cast<double>(std::max(8, cfg_.bucket_cell_640)) * scale640_x);
+    const double cell32_h = std::max(8.0, static_cast<double>(std::max(8, cfg_.bucket_cell_640)) * scale640_y);
+    const int max_per_bucket = std::max(1, cfg_.max_patches_per_bucket);
+
+    const int prad = std::clamp(static_cast<int>(std::lround(cfg_.patch_radius * std::min(1.0, std::max(0.65, scale640)))),
+                                4, std::min(w, h) / 6);
     const int srad = std::clamp(cfg_.search_radius, 2, std::min(w, h) / 4);
     const int mx = std::max(prad + 1, static_cast<int>(std::lround(w * cfg_.hud_margin_x_ratio)));
     const int my = std::max(prad + 1, static_cast<int>(std::lround(h * cfg_.hud_margin_y_ratio)));
 
-    std::vector<std::pair<Vec2d, Vec2d>> matches;
-    int tried = 0;
-    for (int r = 0; r < rows; ++r) {
+    const int sample_cols = std::clamp(std::max(cfg_.grid_cols * 2, 10), 6, 16);
+    const int sample_rows = std::clamp(std::max(cfg_.grid_rows * 2, 6), 4, 12);
+    std::map<std::pair<int, int>, std::vector<PatchSeed>> buckets;
+
+    for (int r = 0; r < sample_rows; ++r) {
         const int py = my + static_cast<int>(std::lround(
-                                (r + 0.5) * static_cast<double>(std::max(1, h - 2 * my)) / rows));
-        for (int c = 0; c < cols; ++c) {
+                                (r + 0.5) * static_cast<double>(std::max(1, h - 2 * my)) / sample_rows));
+        for (int c = 0; c < sample_cols; ++c) {
             const int px = mx + static_cast<int>(std::lround(
-                                    (c + 0.5) * static_cast<double>(std::max(1, w - 2 * mx)) / cols));
-            if (px < prad || py < prad || px + prad >= w || py + prad >= h) {
-                continue;
-            }
-            if (mask.row(py)[px] == 0) {
-                continue;
-            }
+                                    (c + 0.5) * static_cast<double>(std::max(1, w - 2 * mx)) / sample_cols));
+            if (px < prad || py < prad || px + prad >= w || py + prad >= h) continue;
+            if (mask.row(py)[px] == 0) continue;
             const Rect pr{px - prad, py - prad, 2 * prad + 1, 2 * prad + 1};
-            if (patch_gray_std(prev_g.view(), pr) < 5.0) {
-                continue;
-            }
-            ++tried;
-            int best_qx = px + init_dx;
-            int best_qy = py + init_dy;
-            double best_s = -1.0;
-            for (int oy = -srad; oy <= srad; oy += 2) {
-                for (int ox = -srad; ox <= srad; ox += 2) {
-                    const double s = patch_zncc(prev_g.view(), cur_g.view(),
-                                                px, py, px + init_dx + ox, py + init_dy + oy, prad);
-                    if (s > best_s) {
-                        best_s = s;
-                        best_qx = px + init_dx + ox;
-                        best_qy = py + init_dy + oy;
-                    }
+            const double pstd = patch_gray_std(prev_g.view(), pr);
+            if (pstd < 5.0) continue;
+            const int bx = static_cast<int>(std::floor(static_cast<double>(px) / cell32_w));
+            const int by = static_cast<int>(std::floor(static_cast<double>(py) / cell32_h));
+            buckets[{bx, by}].push_back({px, py, pstd});
+        }
+    }
+
+    std::vector<PatchSeed> seeds;
+    seeds.reserve(48);
+    for (auto& [cell, items] : buckets) {
+        std::sort(items.begin(), items.end(), [](const PatchSeed& a, const PatchSeed& b) {
+            return a.tex_std > b.tex_std;
+        });
+        const std::size_t keep = std::min(items.size(), static_cast<std::size_t>(max_per_bucket));
+        for (std::size_t i = 0; i < keep; ++i) seeds.push_back(items[i]);
+    }
+    // 最多保留 32 个空间均匀高纹理块以控制移动端单帧耗时。
+    if (seeds.size() > 32u) {
+        std::vector<PatchSeed> slim;
+        slim.reserve(32u);
+        for (std::size_t i = 0; i < 32u; ++i) {
+            slim.push_back(seeds[(i * seeds.size()) / 32u]);
+        }
+        seeds = std::move(slim);
+    }
+
+    std::vector<std::pair<Vec2d, Vec2d>> matches;
+    matches.reserve(seeds.size());
+    const int tried = static_cast<int>(seeds.size());
+
+    for (const PatchSeed& sd : seeds) {
+        const int px = sd.px;
+        const int py = sd.py;
+        int best_qx = px + init_dx;
+        int best_qy = py + init_dy;
+        double best_s = -1.0;
+        for (int oy = -srad; oy <= srad; oy += 2) {
+            for (int ox = -srad; ox <= srad; ox += 2) {
+                const double s = patch_zncc(prev_g.view(), cur_g.view(),
+                                            px, py, px + init_dx + ox, py + init_dy + oy, prad);
+                if (s > best_s) {
+                    best_s = s;
+                    best_qx = px + init_dx + ox;
+                    best_qy = py + init_dy + oy;
                 }
             }
-            int fx = best_qx;
-            int fy = best_qy;
-            for (int oy = -1; oy <= 1; ++oy) {
-                for (int ox = -1; ox <= 1; ++ox) {
-                    if (ox == 0 && oy == 0) continue;
-                    const double s = patch_zncc(prev_g.view(), cur_g.view(),
-                                                px, py, best_qx + ox, best_qy + oy, prad);
-                    if (s > best_s) {
-                        best_s = s;
-                        fx = best_qx + ox;
-                        fy = best_qy + oy;
-                    }
+        }
+        int fx = best_qx;
+        int fy = best_qy;
+        for (int oy = -1; oy <= 1; ++oy) {
+            for (int ox = -1; ox <= 1; ++ox) {
+                if (ox == 0 && oy == 0) continue;
+                const double s = patch_zncc(prev_g.view(), cur_g.view(),
+                                            px, py, best_qx + ox, best_qy + oy, prad);
+                if (s > best_s) {
+                    best_s = s;
+                    fx = best_qx + ox;
+                    fy = best_qy + oy;
                 }
             }
-            if (best_s >= 0.55) {
-                matches.push_back({Vec2d{static_cast<double>(px), static_cast<double>(py)},
-                                   Vec2d{static_cast<double>(fx), static_cast<double>(fy)}});
-            }
+        }
+        if (best_s >= 0.55) {
+            matches.push_back({Vec2d{static_cast<double>(px), static_cast<double>(py)},
+                               Vec2d{static_cast<double>(fx), static_cast<double>(fy)}});
         }
     }
 
     obs.total_patches = tried;
     const Vec2d center{w * 0.5, h * 0.5};
+    bool rejected_spatial_cluster = false;
 
     if (matches.size() >= 2u) {
         std::vector<std::size_t> best_inliers;
         const std::size_t m = matches.size();
         for (std::size_t i = 0; i < m; ++i) {
-            for (std::size_t j = i + 1; j < m; ++j) {
+            for (std::size_t j = i + 1u; j < m; ++j) {
                 const double base_len = std::hypot(matches[j].first.x - matches[i].first.x,
                                                    matches[j].first.y - matches[i].first.y);
-                if (base_len < 12.0) {
-                    continue;
-                }
+                if (base_len < 12.0) continue;
                 const Rigid2D hyp = fit_rigid_2d(matches, {i, j}, center);
                 std::vector<std::size_t> inl;
                 for (std::size_t k = 0; k < m; ++k) {
@@ -574,32 +374,80 @@ VoObservation VisualOdometry2D::estimate(const ImageView& prev_frame,
                         inl.push_back(k);
                     }
                 }
-                if (inl.size() > best_inliers.size()) {
-                    best_inliers = std::move(inl);
-                }
+                if (inl.size() > best_inliers.size()) best_inliers = std::move(inl);
             }
         }
         if (best_inliers.size() >= 2u) {
-            const Rigid2D refined = fit_rigid_2d(matches, best_inliers, center);
-            obs.dx_px = refined.tx;
-            obs.dy_px = refined.ty;
-            obs.d_yaw_deg = refined.d_yaw_deg;
-            obs.inliers = static_cast<int>(best_inliers.size());
-            obs.inlier_ratio = static_cast<double>(best_inliers.size()) /
-                               static_cast<double>(std::max(1, tried));
-            const double resp_conf = std::clamp(obs.response * 2.5, 0.0, 1.0);
-            const double match_conf = std::clamp(0.65 * obs.inlier_ratio + 0.35 * resp_conf, 0.0, 1.0);
-            obs.w_vo = std::clamp(cfg_.max_weight * obs.texture_score * match_conf,
-                                  0.0, cfg_.max_weight);
-            obs.valid = obs.w_vo > 0.01;
-            return obs;
+            // 1e9b275 内点空间跨度门控：要求 >= 4 个 48x48 等效分格且跨度 >= 120px（按分辨率同比缩放）。
+            const double cell48_w = std::max(12.0, 48.0 * scale640_x);
+            const double cell48_h = std::max(12.0, 48.0 * scale640_y);
+            const double min_span = cfg_.min_inlier_span_640 * scale640;
+            std::set<std::pair<int, int>> inl_cells;
+            double min_ix = 1e18, max_ix = -1e18, min_iy = 1e18, max_iy = -1e18;
+            for (std::size_t idx : best_inliers) {
+                const Vec2d& pt = matches[idx].first;
+                inl_cells.insert({static_cast<int>(std::floor(pt.x / cell48_w)),
+                                  static_cast<int>(std::floor(pt.y / cell48_h))});
+                min_ix = std::min(min_ix, pt.x);
+                max_ix = std::max(max_ix, pt.x);
+                min_iy = std::min(min_iy, pt.y);
+                max_iy = std::max(max_iy, pt.y);
+            }
+            const int n_cells = static_cast<int>(inl_cells.size());
+            const double span_px = std::hypot(max_ix - min_ix, max_iy - min_iy);
+            obs.inlier_cells = n_cells;
+            obs.inlier_span_px = span_px * std::min(inv_sx, inv_sy);
+
+            if (n_cells >= cfg_.min_inlier_cells_48 && span_px >= min_span) {
+                const Rigid2D refined = fit_rigid_2d(matches, best_inliers, center);
+                const double dx_raw = refined.tx * inv_sx;
+                const double dy_raw = refined.ty * inv_sy;
+                if (!std::isfinite(dx_raw) || !std::isfinite(dy_raw) ||
+                    std::hypot(dx_raw, dy_raw) > cfg_.max_step_px) {
+                    obs.valid = false;
+                    obs.match_failed = true;
+                    obs.w_vo = 0.0;
+                    return obs;
+                }
+                obs.dx_px = dx_raw;
+                obs.dy_px = dy_raw;
+                obs.d_yaw_deg = refined.d_yaw_deg;
+                obs.inliers = static_cast<int>(best_inliers.size());
+                obs.inlier_ratio = static_cast<double>(best_inliers.size()) /
+                                   static_cast<double>(std::max(1, tried));
+                const double resp_conf = std::clamp(obs.response * 2.5, 0.0, 1.0);
+                const double match_conf = std::clamp(0.65 * obs.inlier_ratio + 0.35 * resp_conf, 0.0, 1.0);
+                obs.w_vo = std::clamp(cfg_.max_weight * obs.texture_score * match_conf,
+                                      0.0, cfg_.max_weight);
+                obs.valid = obs.w_vo > 0.01;
+                obs.match_failed = !obs.valid;
+                return obs;
+            }
+            // 内点高度聚集在单个小区域（典型浮动 NPC/任务图标），拒绝锁定且禁回退相位相关。
+            rejected_spatial_cluster = true;
         }
+    }
+
+    if (rejected_spatial_cluster) {
+        obs.valid = false;
+        obs.match_failed = true;
+        obs.w_vo = 0.0;
+        return obs;
     }
 
     // 块匹配不足时回退 Hann 相位相关。
     if (pc.valid && pc.response >= 0.06) {
-        obs.dx_px = pc.dx;
-        obs.dy_px = pc.dy;
+        const double dx_raw = pc.dx * inv_sx;
+        const double dy_raw = pc.dy * inv_sy;
+        if (!std::isfinite(dx_raw) || !std::isfinite(dy_raw) ||
+            std::hypot(dx_raw, dy_raw) > cfg_.max_step_px) {
+            obs.valid = false;
+            obs.match_failed = true;
+            obs.w_vo = 0.0;
+            return obs;
+        }
+        obs.dx_px = dx_raw;
+        obs.dy_px = dy_raw;
         obs.d_yaw_deg = 0.0;
         obs.inliers = 0;
         obs.inlier_ratio = std::clamp(pc.response * 1.5, 0.0, 0.55);
@@ -607,7 +455,12 @@ VoObservation VisualOdometry2D::estimate(const ImageView& prev_frame,
         obs.w_vo = std::clamp(cfg_.max_weight * 0.70 * obs.texture_score * resp_conf,
                               0.0, cfg_.max_weight);
         obs.valid = obs.w_vo > 0.01;
+        obs.match_failed = !obs.valid;
+        return obs;
     }
+
+    obs.valid = false;
+    obs.match_failed = true;
     return obs;
 }
 
@@ -616,11 +469,14 @@ bool StallDetector::update(bool commanding_move, const VoObservation& vo) {
         stuck_count_ = 0;
         return false;
     }
-    // 纯白雪地低纹理时 VO 不可信，严禁误判撞墙。
-    if (!vo.valid || vo.texture_score < min_texture_for_vo_) {
+    // VO 失配、低纹理雪地或超限跳变严禁递增 stuck_count_，避免 1.2s 内误触发 hard_stalled。
+    if (!vo.valid || vo.match_failed || vo.texture_score < min_texture_for_vo_) {
         return is_stalled();
     }
     const double disp = std::hypot(vo.dx_px, vo.dy_px);
+    if (!std::isfinite(disp) || disp > max_step_px_) {
+        return is_stalled();
+    }
     if (disp < min_motion_px_) {
         ++stuck_count_;
     } else {
@@ -629,14 +485,42 @@ bool StallDetector::update(bool commanding_move, const VoObservation& vo) {
     return is_stalled();
 }
 
+void PoseEstimator2D::reset_visual_window() noexcept {
+    win_pred_dx_ = 0.0;
+    win_pred_dy_ = 0.0;
+    win_pred_dyaw_ = 0.0;
+    win_has_pred_ = false;
+}
+
+void PoseEstimator2D::reset_inference_accumulators() noexcept {
+    walk_sec_ = 0.0;
+    sprint_sec_ = 0.0;
+    cmd_dx_ = 0.0;
+    cmd_dy_ = 0.0;
+    cmd_path_len_ = 0.0;
+    walk_dyaw_deg_ = 0.0;
+    post_walk_dyaw_deg_ = 0.0;
+    walk_after_turn_tiles_ = 0.0;
+    max_abs_move_rel_deg_ = 0.0;
+    had_stall_ = false;
+    targets_since_anchor_ = 0;
+}
+
 void PoseEstimator2D::reset(double x, double y, double yaw_deg,
-                            double sigma_xy, double sigma_yaw_deg) {
+                            double sigma_xy, double sigma_yaw_deg,
+                            bool yaw_known) {
     pose_.x = x;
     pose_.y = y;
     pose_.yaw_deg = normalize_angle_deg(yaw_deg);
     pose_.sigma_xy = std::max(0.0, sigma_xy);
     pose_.sigma_yaw_deg = std::max(0.0, sigma_yaw_deg);
     pose_.w_vo = 0.0;
+    pose_.yaw_known = yaw_known;
+    has_anchor_ = true;
+    anchor_xy_ = {x, y};
+    last_yaw_inferred_ = false;
+    reset_visual_window();
+    reset_inference_accumulators();
 }
 
 Pose2D PoseEstimator2D::predict_and_fuse(const MotionCommand& cmd,
@@ -644,51 +528,91 @@ Pose2D PoseEstimator2D::predict_and_fuse(const MotionCommand& cmd,
                                          const CalibrationData& calib) {
     const double dt = std::max(0.0, cmd.dt_s);
     const double dyaw_kin = cmd.camera_dx_px * calib.deg_per_camera_px;
-    double w_vo = 0.0;
-    if (vo != nullptr && vo->valid && std::isfinite(vo->w_vo)) {
-        w_vo = std::clamp(vo->w_vo, 0.0, 0.85);
-    }
-
-    // 融合镜头朝向角（画面顺时针旋转对应镜头逆时针转，故取 -d_yaw_deg）。
-    const double dyaw_fused = (vo != nullptr && vo->valid && vo->inliers >= 2)
-                                  ? ((1.0 - w_vo * 0.5) * dyaw_kin + (w_vo * 0.5) * (-vo->d_yaw_deg))
-                                  : dyaw_kin;
-    const double mid_yaw_rad = normalize_angle_deg(pose_.yaw_deg + dyaw_fused * 0.5) * kDegToRad;
-    pose_.yaw_deg = normalize_angle_deg(pose_.yaw_deg + dyaw_fused);
+    const double prev_yaw = pose_.yaw_deg;
+    const double mid_yaw_rad = normalize_angle_deg(prev_yaw + dyaw_kin * 0.5) * kDegToRad;
+    pose_.yaw_deg = normalize_angle_deg(prev_yaw + dyaw_kin);
 
     double dx_kin = 0.0;
     double dy_kin = 0.0;
-    if (cmd.moving && dt > 0.0) {
+    double step_kin = 0.0;
+    const double mag = cmd.moving ? std::clamp(cmd.move_magnitude, 0.0, 1.0) : 0.0;
+    if (cmd.moving && dt > 0.0 && mag > 0.0) {
         const double speed = cmd.sprinting ? calib.v_sprint : calib.v_walk;
-        const double mag = std::clamp(cmd.move_magnitude, 0.0, 1.0);
         const double move_rad = (pose_.yaw_deg + cmd.move_rel_deg) * kDegToRad;
-        const double dist = speed * mag * dt;
+        step_kin = speed * mag * dt;
         // 0° 朝北 (-y)，+90° 朝东 (+x)。
-        dx_kin = dist * std::sin(move_rad);
-        dy_kin = -dist * std::cos(move_rad);
+        dx_kin = step_kin * std::sin(move_rad);
+        dy_kin = -step_kin * std::cos(move_rad);
     }
 
-    double dx_fused = dx_kin;
-    double dy_fused = dy_kin;
-    if (vo != nullptr && vo->valid && w_vo > 0.0) {
-        // 画面内容向 (dx_px, dy_px) 平移 => 相机相对地面向 (-dx_px, -dy_px) 移动。
-        const double local_x = -vo->dx_px * calib.px_to_tile_vo;
-        const double local_y = -vo->dy_px * calib.px_to_tile_vo;
-        const double c = std::cos(mid_yaw_rad);
-        const double s = std::sin(mid_yaw_rad);
-        // R(cam_yaw): 当 cam_yaw=+90°（朝东），屏幕前 (-y) 映射到世界东 (+x)。
-        const double dx_vo = c * local_x - s * local_y;
-        const double dy_vo = s * local_x + c * local_y;
-        dx_fused = (1.0 - w_vo) * dx_kin + w_vo * dx_vo;
-        dy_fused = (1.0 - w_vo) * dy_kin + w_vo * dy_vo;
+    // 先推进运动学并跨 min_dt 窗口累计，待 VO 有效帧到达时一次性核销。
+    pose_.x += dx_kin;
+    pose_.y += dy_kin;
+    win_pred_dx_ += dx_kin;
+    win_pred_dy_ += dy_kin;
+    win_pred_dyaw_ += dyaw_kin;
+    win_has_pred_ = true;
+
+    if (mag > 0.05 && dt > 0.0) {
+        if (cmd.sprinting) {
+            sprint_sec_ += dt * mag;
+        } else {
+            walk_sec_ += dt * mag;
+        }
+        cmd_dx_ += dx_kin;
+        cmd_dy_ += dy_kin;
+        cmd_path_len_ += step_kin;
+        walk_dyaw_deg_ += dyaw_kin;
+        max_abs_move_rel_deg_ = std::max(max_abs_move_rel_deg_,
+                                         std::abs(normalize_angle_deg(cmd.move_rel_deg)));
+        if (std::abs(post_walk_dyaw_deg_) > 8.0) {
+            walk_after_turn_tiles_ += step_kin;
+        }
+    } else if (cmd_path_len_ > 0.0 && std::abs(dyaw_kin) > 1e-6) {
+        post_walk_dyaw_deg_ += dyaw_kin;
     }
 
-    pose_.x += dx_fused;
-    pose_.y += dy_fused;
+    double w_vo = 0.0;
+    double applied_dyaw = dyaw_kin;
+    double step_dist = step_kin;
+
+    if (vo != nullptr) {
+        const double eff_dx = win_has_pred_ ? win_pred_dx_ : dx_kin;
+        const double eff_dy = win_has_pred_ ? win_pred_dy_ : dy_kin;
+        const double eff_dyaw = win_has_pred_ ? win_pred_dyaw_ : dyaw_kin;
+        reset_visual_window();
+
+        if (vo->valid && !vo->match_failed && std::isfinite(vo->w_vo) && vo->w_vo > 0.0) {
+            const bool vo_has_rot = (vo->inliers >= 2);
+            const double vo_dyaw = vo_has_rot ? (-vo->d_yaw_deg) : 0.0;
+            // 3D 俯斜视角转镜时水平地面光流易被误判为横移，反号或幅值不足 40% 时忽略 VO 保留运动学。
+            const bool turn_mismatch =
+                std::abs(eff_dyaw) >= 1.5 &&
+                (!vo_has_rot || (vo_dyaw * eff_dyaw <= 0.0) || std::abs(vo_dyaw) < 0.40 * std::abs(eff_dyaw));
+            if (!turn_mismatch) {
+                w_vo = std::clamp(vo->w_vo, 0.0, 0.85);
+                if (vo_has_rot) {
+                    const double yaw_corr = (w_vo * 0.5) * (vo_dyaw - eff_dyaw);
+                    pose_.yaw_deg = normalize_angle_deg(pose_.yaw_deg + yaw_corr);
+                    applied_dyaw = eff_dyaw + yaw_corr;
+                }
+                // 画面内容向 (dx_px, dy_px) 平移 => 相机相对地面向 (-dx_px, -dy_px) 移动。
+                const double local_x = -vo->dx_px * calib.px_to_tile_vo;
+                const double local_y = -vo->dy_px * calib.px_to_tile_vo;
+                const double c = std::cos(mid_yaw_rad);
+                const double s = std::sin(mid_yaw_rad);
+                const double dx_vo = c * local_x - s * local_y;
+                const double dy_vo = s * local_x + c * local_y;
+                pose_.x += w_vo * (dx_vo - eff_dx);
+                pose_.y += w_vo * (dy_vo - eff_dy);
+                step_dist = std::hypot(eff_dx + w_vo * (dx_vo - eff_dx),
+                                       eff_dy + w_vo * (dy_vo - eff_dy));
+            }
+        }
+    }
+
     pose_.w_vo = w_vo;
 
-    // 低纹理（w_vo 接近 0）时不确定半径 sigma_xy 增长更快，主动促发 M 图闭环纠偏。
-    const double step_dist = std::hypot(dx_fused, dy_fused);
     const double vo_trust = std::clamp(w_vo / 0.85, 0.0, 1.0);
     constexpr double kBaseSigmaPerTile = 0.045;
     constexpr double kLowTexExtraPerTile = 0.135;
@@ -696,7 +620,7 @@ Pose2D PoseEstimator2D::predict_and_fuse(const MotionCommand& cmd,
     if (cmd.moving) {
         pose_.sigma_xy += dt * (0.01 + 0.03 * (1.0 - vo_trust));
     }
-    pose_.sigma_yaw_deg = std::min(90.0, pose_.sigma_yaw_deg + std::abs(dyaw_fused) * (0.08 - 0.04 * vo_trust));
+    pose_.sigma_yaw_deg = std::min(90.0, pose_.sigma_yaw_deg + std::abs(applied_dyaw) * (0.08 - 0.04 * vo_trust));
     return pose_;
 }
 
@@ -704,7 +628,6 @@ bool PoseEstimator2D::try_soft_anchor(Vec2d anchor_xy,
                                       double min_neighbor_dist_tiles,
                                       double alpha) {
     if (!std::isfinite(min_neighbor_dist_tiles) || min_neighbor_dist_tiles <= 0.0) {
-        // 孤立单树（无邻居，+INF）直接放行软锚定；非法 <=0 拒绝。
         if (!std::isinf(min_neighbor_dist_tiles) || min_neighbor_dist_tiles < 0.0) {
             return false;
         }
@@ -716,16 +639,66 @@ bool PoseEstimator2D::try_soft_anchor(Vec2d anchor_xy,
     pose_.x += a * (anchor_xy.x - pose_.x);
     pose_.y += a * (anchor_xy.y - pose_.y);
     pose_.sigma_xy = std::max(0.12, pose_.sigma_xy * (1.0 - 0.5 * a));
+    reset_visual_window();
     return true;
 }
 
 void PoseEstimator2D::apply_map_anchor(double x, double y, double yaw_deg,
-                                       double sigma_xy, double sigma_yaw_deg) {
+                                       double sigma_xy, double sigma_yaw_deg,
+                                       bool yaw_known) {
+    double nyaw = normalize_angle_deg(yaw_deg);
+    double eff_sy = std::max(0.0, sigma_yaw_deg);
+    last_yaw_inferred_ = false;
+    const bool heading_unknown = (!pose_.yaw_known) || (!yaw_known);
+
+    // 锚点间纯前向无卡墙直行后（max_abs_move_rel_deg <= 10°，严防横移/后退污染 W 航向），
+    // 若当前/传入航向未知或与真实位移夹角 >= 55°，反推真实相机 W 航向。
+    const double cmd_net = std::hypot(cmd_dx_, cmd_dy_);
+    const bool pure_forward_walk = (max_abs_move_rel_deg_ <= 10.0);
+    const bool can_infer =
+        has_anchor_ && !had_stall_ && targets_since_anchor_ == 0 &&
+        pure_forward_walk &&
+        (walk_sec_ + sprint_sec_) >= 0.30 && cmd_path_len_ >= 0.45 &&
+        (cmd_net / std::max(1e-6, cmd_path_len_)) >= 0.88 &&
+        walk_after_turn_tiles_ <= 0.60 &&
+        std::abs(walk_dyaw_deg_) <= 95.0 && std::abs(post_walk_dyaw_deg_) <= 95.0;
+
+    if (can_infer) {
+        const double real_dx = x - anchor_xy_.x;
+        const double real_dy = y - anchor_xy_.y;
+        const double real_net = std::hypot(real_dx, real_dy);
+        if (real_net >= 0.55) {
+            const double bearing = normalize_angle_deg(std::atan2(real_dx, -real_dy) * kRadToDeg);
+            const double inferred = normalize_angle_deg(bearing + 0.5 * walk_dyaw_deg_ + post_walk_dyaw_deg_);
+            if (heading_unknown) {
+                nyaw = inferred;
+                last_yaw_inferred_ = true;
+                eff_sy = std::min(eff_sy, 10.0);
+            } else if (real_net >= 1.0 &&
+                       std::abs(walk_dyaw_deg_) <= 45.0 &&
+                       std::abs(post_walk_dyaw_deg_) <= 8.0 &&
+                       std::abs(angle_diff_deg(inferred, nyaw)) >= 55.0) {
+                nyaw = inferred;
+                last_yaw_inferred_ = true;
+                eff_sy = 12.0;
+            }
+        }
+    }
+
+    if (!last_yaw_inferred_ && !yaw_known && pose_.yaw_known) {
+        nyaw = pose_.yaw_deg;
+    }
+
     pose_.x = x;
     pose_.y = y;
-    pose_.yaw_deg = normalize_angle_deg(yaw_deg);
+    pose_.yaw_deg = nyaw;
     pose_.sigma_xy = std::max(0.0, sigma_xy);
-    pose_.sigma_yaw_deg = std::max(0.0, sigma_yaw_deg);
+    pose_.sigma_yaw_deg = eff_sy;
+    pose_.yaw_known = last_yaw_inferred_ ? true : (yaw_known || pose_.yaw_known);
+    has_anchor_ = true;
+    anchor_xy_ = {x, y};
+    reset_inference_accumulators();
+    reset_visual_window();
 }
 
 ReprobePolicy::ReprobePolicy(int targets_per_reprobe,
@@ -738,21 +711,11 @@ ReprobePolicy::ReprobePolicy(int targets_per_reprobe,
       jump_fail_thresh_(std::max(1, jump_fail_thresh)) {}
 
 ReprobeReason ReprobePolicy::evaluate(const ReprobeSignals& s) const {
-    if (s.stalled) {
-        return ReprobeReason::Stalled;
-    }
-    if (s.consecutive_jump_fails >= jump_fail_thresh_) {
-        return ReprobeReason::JumpFailures;
-    }
-    if (s.target_missing) {
-        return ReprobeReason::TargetMissing;
-    }
-    if (s.sigma_xy >= sigma_reprobe_thresh_) {
-        return ReprobeReason::SigmaExceeded;
-    }
-    if (s.targets_since_reprobe >= targets_per_reprobe_) {
-        return ReprobeReason::TargetInterval;
-    }
+    if (s.stalled) return ReprobeReason::Stalled;
+    if (s.consecutive_jump_fails >= jump_fail_thresh_) return ReprobeReason::JumpFailures;
+    if (s.target_missing) return ReprobeReason::TargetMissing;
+    if (s.sigma_xy >= sigma_reprobe_thresh_) return ReprobeReason::SigmaExceeded;
+    if (s.targets_since_reprobe >= targets_per_reprobe_) return ReprobeReason::TargetInterval;
     return ReprobeReason::None;
 }
 
@@ -762,18 +725,14 @@ std::vector<MapSwipeCmd> plan_directed_map_swipes(Vec2d predicted_tile_xy,
                                                   int view_h_px,
                                                   double safe_margin_ratio) {
     std::vector<MapSwipeCmd> swipes;
-    if (view_w_px <= 0 || view_h_px <= 0) {
-        return swipes;
-    }
+    if (view_w_px <= 0 || view_h_px <= 0) return swipes;
     const double pano_w = (meta.pano_w > 0)
                               ? static_cast<double>(meta.pano_w)
                               : (static_cast<double>(meta.grid_w) * meta.tile_size_px);
     const double pano_h = (meta.pano_h > 0)
                               ? static_cast<double>(meta.pano_h)
                               : (static_cast<double>(meta.grid_h) * meta.tile_size_px);
-    if (pano_w <= 1.0 || pano_h <= 1.0) {
-        return swipes;
-    }
+    if (pano_w <= 1.0 || pano_h <= 1.0) return swipes;
 
     const Vec2d pred_px = meta.tile_to_px(predicted_tile_xy.x, predicted_tile_xy.y);
     const double dx_world = pred_px.x - pano_w * 0.5;
@@ -782,7 +741,7 @@ std::vector<MapSwipeCmd> plan_directed_map_swipes(Vec2d predicted_tile_xy,
     const double safe_half_w = view_w_px * std::clamp(safe_margin_ratio, 0.15, 0.48);
     const double safe_half_h = view_h_px * std::clamp(safe_margin_ratio, 0.15, 0.48);
     if (std::abs(dx_world) <= safe_half_w && std::abs(dy_world) <= safe_half_h) {
-        return swipes; // 0 次拖拽：已在默认中心格 (1,1) 安全视野内
+        return swipes;
     }
 
     const double max_drag_x = view_w_px * 0.56;
@@ -796,7 +755,6 @@ std::vector<MapSwipeCmd> plan_directed_map_swipes(Vec2d predicted_tile_xy,
     const double cy = view_h_px * 0.5;
 
     for (int i = 0; i < n; ++i) {
-        // 地图内容向东 (+x) 偏移 => 手指需向左 (-x) 拖动。
         const double fx = std::clamp(cx + step_wx * 0.5, view_w_px * 0.14, view_w_px * 0.86);
         const double fy = std::clamp(cy + step_wy * 0.5, view_h_px * 0.16, view_h_px * 0.84);
         const double tx = std::clamp(cx - step_wx * 0.5, view_w_px * 0.14, view_w_px * 0.86);
@@ -820,7 +778,6 @@ std::vector<MapSwipeCmd> plan_spiral_map_swipes(int max_rings,
     const int cx = view_w_px / 2;
     const int cy = view_h_px / 2;
 
-    // 相对步进方向（右、下、左、上），手指反向拖动。
     static constexpr int kDirX[4] = {1, 0, -1, 0};
     static constexpr int kDirY[4] = {0, 1, 0, -1};
     int dir = 0;
@@ -840,6 +797,40 @@ std::vector<MapSwipeCmd> plan_spiral_map_swipes(int max_rings,
     return out;
 }
 
+void sanitize_calibration(CalibrationData& calib) {
+    if (!std::isfinite(calib.v_walk) || calib.v_walk <= 0.0) {
+        calib.v_walk = 3.2;
+    } else {
+        calib.v_walk = std::clamp(calib.v_walk, 0.5, 8.0);
+    }
+
+    if (!std::isfinite(calib.v_slow_walk) || calib.v_slow_walk <= 0.0) {
+        calib.v_slow_walk = std::clamp(calib.v_walk * 0.55, 0.25, calib.v_walk);
+    } else {
+        calib.v_slow_walk = std::clamp(calib.v_slow_walk, 0.25, calib.v_walk);
+    }
+
+    if (!std::isfinite(calib.v_sprint) || calib.v_sprint <= 0.0) {
+        calib.v_sprint = std::clamp(calib.v_walk * 1.5, calib.v_walk, 12.0);
+    } else {
+        calib.v_sprint = std::clamp(calib.v_sprint, calib.v_walk, 12.0);
+    }
+
+    if (!std::isfinite(calib.deg_per_camera_px) || calib.deg_per_camera_px <= 1e-6) {
+        calib.deg_per_camera_px = 0.25;
+    } else {
+        calib.deg_per_camera_px = std::clamp(calib.deg_per_camera_px, 0.08, 0.45);
+    }
+
+    if (!std::isfinite(calib.px_to_tile_vo) || calib.px_to_tile_vo <= 1e-5 || calib.px_to_tile_vo > 0.25) {
+        calib.px_to_tile_vo = 0.015;
+    }
+    if (!std::isfinite(calib.arrow_foot_offset_px) || calib.arrow_foot_offset_px < 0.0 ||
+        calib.arrow_foot_offset_px > 80.0) {
+        calib.arrow_foot_offset_px = 18.0;
+    }
+}
+
 void ema_update_calibration(CalibrationData& calib,
                             double expected_dist_tiles,
                             double measured_dist_tiles,
@@ -853,7 +844,7 @@ void ema_update_calibration(CalibrationData& calib,
         const double ratio = std::clamp(measured_dist_tiles / expected_dist_tiles, 0.65, 1.45);
         double& v_ref = sprinting ? calib.v_sprint : calib.v_walk;
         const double updated = v_ref * (1.0 - a) + (v_ref * ratio) * a;
-        v_ref = std::clamp(updated, 0.5, 18.0);
+        v_ref = sprinting ? std::clamp(updated, calib.v_walk, 12.0) : std::clamp(updated, 0.5, 8.0);
     }
     if (std::isfinite(expected_dyaw_deg) && std::isfinite(measured_dyaw_deg) &&
         std::abs(expected_dyaw_deg) >= 8.0 && (expected_dyaw_deg * measured_dyaw_deg) > 0.0) {
@@ -861,7 +852,7 @@ void ema_update_calibration(CalibrationData& calib,
                                         0.65, 1.45);
         const double updated = calib.deg_per_camera_px * (1.0 - a) +
                                (calib.deg_per_camera_px * ratio) * a;
-        calib.deg_per_camera_px = std::clamp(updated, 0.04, 1.50);
+        calib.deg_per_camera_px = std::clamp(updated, 0.08, 0.45);
     }
 }
 

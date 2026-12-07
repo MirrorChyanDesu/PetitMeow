@@ -31,6 +31,35 @@ struct CookHit {
     double contrast = 0.0;
 };
 
+enum class CookSlotRarity {
+    Unknown,
+    Normal,
+    Blue,
+    Purple,
+    Gold,
+};
+
+const char* cook_slot_rarity_to_string(CookSlotRarity rarity);
+
+struct IngredientSlotInspection {
+    Point center{};
+    double rim_score = 0.0;
+    CookSlotRarity rarity = CookSlotRarity::Unknown;
+    double normal_ratio = 0.0;
+    double blue_ratio = 0.0;
+    double purple_ratio = 0.0;
+    double gold_ratio = 0.0;
+};
+
+struct CookSlotSafetyReport {
+    std::vector<IngredientSlotInspection> slots;
+    bool safe_to_cook = false;  // true 仅当全部检出槽位均为 Normal 或 Blue（严禁 Purple/Gold/Unknown）
+    std::string blocked_reason; // "", "no_slots", "purple_slot", "gold_slot", "unknown_slot"
+};
+
+// 烹饪界面中性空白落点（1280x720: (590, 660)），用于安全推进 Stage 2 展示与 Stage 3 领奖，绝不发 keyevent 4。
+inline constexpr PointSpec kCookSafeContinueSpec{Anchor::BottomCenter, -50.0, -60.0};
+
 class CookingDetector {
 public:
     static constexpr double kSkipCcThreshold = 0.76;
@@ -41,6 +70,20 @@ public:
     static constexpr double kRewardTitleGoldMinRatio = 0.08;
     static constexpr double kShowcaseLeavesCcThreshold = 0.76;
     static constexpr double kShowcaseLeavesMinStd = 6.0;
+
+    static constexpr std::array<double, 3> kSlotSwatchNormalBgr{198.0, 203.0, 203.0};
+    static constexpr std::array<double, 3> kSlotSwatchBlueBgr{187.0, 181.0, 132.0};
+    static constexpr std::array<double, 3> kSlotSwatchPurpleBgr{165.0, 133.0, 159.0};
+    static constexpr std::array<double, 3> kSlotSwatchGoldBgr{60.0, 166.0, 207.0};
+    static constexpr double kSlotNormalMinRatio = 0.45;
+    static constexpr double kSlotRareBlockRatio = 0.20;
+    static constexpr double kSlotRareContaminationMax = 0.08;
+
+    static Point safe_continue_point(const CoordMapper& mapper);
+    static IngredientSlotInspection classify_slot_bg_pixels(
+        const std::vector<std::array<double, 3>>& bgr_pixels);
+    static CookSlotSafetyReport inspect_ingredient_slots(const ImageView& frame_bgr,
+                                                         const CoordMapper& mapper);
 
     Result<bool> load_from_resolver(const ResourceResolver& resolver);
     void set_skip_icon(const Image& bgra_or_bgr);

@@ -79,6 +79,11 @@ Result<bool> save_minimap_state(const std::filesystem::path& path,
                                 const MinimapStateSnapshot& snap);
 Result<MinimapStateSnapshot> load_minimap_state(const std::filesystem::path& path);
 
+// 识别损坏或退化的单帧残图缓存（非法尺寸、单屏 0 树等），防止拿残图盲目导航。
+bool is_degenerate_island_cache(const IslandMeta& meta,
+                                const std::vector<MapObject>& objects,
+                                int stitched_tiles = 0);
+
 // 限频（默认 <= 12 Hz）原子快照写出器，避免运行期频繁刷盘拖慢移动端 IO。
 class MinimapStateWriter {
 public:

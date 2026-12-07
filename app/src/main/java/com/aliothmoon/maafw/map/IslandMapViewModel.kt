@@ -112,11 +112,21 @@ class IslandMapViewModel(
 
     private val undoStack = ArrayDeque<UserMapOverrides>(MAX_UNDO_SNAPSHOTS)
     private val saveMutex = Mutex()
+    private val panoCacheTracker = PanoCacheTracker(maxSidePx = IslandMapRepository.MAX_PANO_SIDE_PX)
     private var pollJob: Job? = null
     private var messageSeq = 0L
+    private var loadGeneration = 0L
+    private var autoFollowActiveIsland = true
+    private var watermarkReady = false
+    private var siblingWatermarkUpdatedAtMs = 0L
+    private var siblingWatermarkMtimeMs = Long.MIN_VALUE
 
     init {
         refreshIslands()
+    }
+
+    fun setAutoFollowActiveIsland(enabled: Boolean) {
+        autoFollowActiveIsland = enabled
     }
 
     fun refreshIslands(preferredIslandId: String? = null) {
@@ -130,6 +140,11 @@ class IslandMapViewModel(
             if (currentId != null) {
                 loadIslandInternal(currentId, clearUndo = preferredIslandId != null)
             } else {
+                loadGeneration++
+                panoCacheTracker.reset()
+                watermarkReady = false
+                siblingWatermarkUpdatedAtMs = 0L
+                siblingWatermarkMtimeMs = Long.MIN_VALUE
                 undoStack.clear()
                 _uiState.update {
                     it.copy(
@@ -152,30 +167,45 @@ class IslandMapViewModel(
         }
     }
 
-    fun selectIsland(islandId: String) {
+    /**
+     * 切换或强制重载指定岛屿地图缓存。
+     * 当 [forceReload] 为 `true` 时，即便与当前已选岛屿相同，也会淘汰旧全景并重新读取磁盘资产。
+     */
+    fun selectIsland(islandId: String, forceReload: Boolean = false) {
         if (!IslandMapRepository.isSafeIslandId(islandId)) return
-        if (islandId == _uiState.value.selectedIslandId && _uiState.value.meta != null) return
+        val sameIsland = islandId == _uiState.value.selectedIslandId
+        if (!forceReload && sameIsland && _uiState.value.meta != null) return
         viewModelScope.launch {
-            loadIslandInternal(islandId, clearUndo = true)
+            loadIslandInternal(islandId, clearUndo = !sameIsland)
         }
     }
 
     private suspend fun loadIslandInternal(islandId: String, clearUndo: Boolean) {
+        val capturedGen = ++loadGeneration
+        watermarkReady = false
         _uiState.update { it.copy(isLoading = true, selectedIslandId = islandId) }
         val loaded = withContext(ioDispatcher) {
             val bundle = repository.loadIslandBundle(islandId)
-            val bitmap = if (bundle?.hasPanorama == true) {
-                repository.decodePanoramaBitmap(islandId)
+            val decoded = if (bundle?.hasPanorama == true) {
+                repository.decodePanoramaWithBounds(islandId)
             } else {
                 null
             }
-            bundle to bitmap
+            val stamp = repository.readPanoCacheStamp(islandId)
+            val watermark = repository.readMaxMinimapWatermark()
+            LoadPayload(bundle, decoded, stamp, watermark)
         }
-        val (bundle, bitmap) = loaded
+        val bundle = loaded.bundle
+        val decoded = loaded.decoded
+        val stamp = loaded.stamp
+        if (capturedGen != loadGeneration) return
         if (bundle == null) {
             _uiState.update { it.copy(isLoading = false) }
             return
         }
+        siblingWatermarkUpdatedAtMs = loaded.watermark.first
+        siblingWatermarkMtimeMs = loaded.watermark.second
+        watermarkReady = true
         if (clearUndo) undoStack.clear()
         val taskTag = _uiState.value.activeTaskTag
         val merged = IslandTargetFilter.mergeObjects(bundle.objects, bundle.overrides)
@@ -185,6 +215,17 @@ class IslandMapViewModel(
             taskTag = taskTag,
             completedIds = bundle.dailyProgress.completedIds,
         )
+        val bitmap = decoded?.bitmap
+        panoCacheTracker.recordLoaded(
+            islandId = islandId,
+            stamp = stamp,
+            minimapState = bundle.minimapState,
+            bitmapWidth = bitmap?.width ?: 0,
+            bitmapHeight = bitmap?.height ?: 0,
+            sourceWidth = decoded?.sourceWidth ?: stamp?.panoW ?: 0,
+            sourceHeight = decoded?.sourceHeight ?: stamp?.panoH ?: 0,
+        )
+        // 通过替换引用让 Compose 下一帧平滑切换新图，严禁对在用 ImageBitmap 提前调用 recycle()
         _uiState.update {
             it.copy(
                 isLoading = false,
@@ -207,7 +248,7 @@ class IslandMapViewModel(
         }
     }
 
-    /** 启动实时位姿、每日进度与外部覆写（如 MCP/浮窗）轮询。 */
+    /** 启动实时位姿、每日进度、外部覆写与全景缓存失效轮询。 */
     fun startLivePolling(intervalMs: Long = DEFAULT_POLL_INTERVAL_MS) {
         if (pollJob?.isActive == true) return
         val safeInterval = intervalMs.coerceIn(100L, 5000L)
@@ -227,14 +268,60 @@ class IslandMapViewModel(
         pollJob = null
     }
 
-    private suspend fun pollOnce(islandId: String) {
-        val snapshot = withContext(ioDispatcher) {
-            val live = repository.loadMinimapState(islandId)
+    internal suspend fun pollOnce(islandId: String) {
+        val capturedGen = loadGeneration
+        val followActive = autoFollowActiveIsland && watermarkReady
+        val minSiblingUpdatedAtMs = siblingWatermarkUpdatedAtMs
+        val minSiblingFileMtimeMs = siblingWatermarkMtimeMs
+        val poll = withContext(ioDispatcher) {
+            val live = if (followActive) {
+                repository.loadLatestActiveMinimapState(
+                    currentIslandId = islandId,
+                    minSiblingUpdatedAtMs = minSiblingUpdatedAtMs,
+                    minSiblingFileMtimeMs = minSiblingFileMtimeMs,
+                )
+            } else {
+                repository.loadMinimapState(islandId)
+            }
             val progress = repository.loadDailyProgress(islandId)
             val diskOverrides = repository.loadOverrides(islandId)
-            Triple(live, progress, diskOverrides)
+            val diskStamp = repository.readPanoCacheStamp(islandId)
+            PollSnapshot(live, progress, diskOverrides, diskStamp)
         }
-        val (live, progress, diskOverrides) = snapshot
+        if (capturedGen != loadGeneration || _uiState.value.selectedIslandId != islandId) return
+
+        val decision = panoCacheTracker.evaluate(
+            currentIslandId = islandId,
+            minimapState = poll.live,
+            diskStamp = poll.diskStamp,
+            autoFollowActiveIsland = autoFollowActiveIsland,
+            detectPhaseReadyBump = true,
+        )
+        if (decision != null) {
+            val canSwitch = decision.reason != PanoReloadReason.ISLAND_SWITCHED ||
+                withContext(ioDispatcher) {
+                    repository.islandDirOrNull(decision.targetIslandId)?.isDirectory == true
+                }
+            if (canSwitch) {
+                Timber.d(
+                    "Invalidating map panorama cache for %s -> %s (reason=%s)",
+                    islandId,
+                    decision.targetIslandId,
+                    decision.reason,
+                )
+                reloadPanoramaInBackground(
+                    expectedCurrentId = islandId,
+                    decision = decision,
+                    triggerMinimapState = poll.live,
+                    capturedGen = capturedGen,
+                )
+                return
+            }
+        }
+
+        val live = poll.live
+        val progress = poll.progress
+        val diskOverrides = poll.diskOverrides
         _uiState.update { cur ->
             if (cur.selectedIslandId != islandId) return@update cur
             val liveChanged = live != cur.minimapState
@@ -270,6 +357,122 @@ class IslandMapViewModel(
             )
         }
     }
+
+    /** 后台线程重载全景图与地图结构数据，完成后原子替换 UI 状态中的 Bitmap 引用。 */
+    private suspend fun reloadPanoramaInBackground(
+        expectedCurrentId: String,
+        decision: PanoReloadDecision,
+        triggerMinimapState: MinimapStateSnapshot?,
+        capturedGen: Long,
+    ) {
+        val targetId = decision.targetIslandId
+        val switchedIsland = targetId != expectedCurrentId
+        val loaded = withContext(ioDispatcher) {
+            val bundle = repository.loadIslandBundle(targetId)
+            val decoded = if (bundle?.hasPanorama == true) {
+                repository.decodePanoramaWithBounds(targetId)
+            } else {
+                null
+            }
+            val stamp = repository.readPanoCacheStamp(targetId)
+            val refreshedIslands = if (switchedIsland) repository.listIslands() else null
+            val watermark = repository.readMaxMinimapWatermark()
+            ReloadPayload(bundle, decoded, stamp, refreshedIslands, watermark)
+        }
+        val bundle = loaded.bundle ?: return
+        if (capturedGen != loadGeneration || _uiState.value.selectedIslandId != expectedCurrentId) {
+            return
+        }
+        siblingWatermarkUpdatedAtMs = loaded.watermark.first
+        siblingWatermarkMtimeMs = loaded.watermark.second
+        watermarkReady = true
+        if (switchedIsland) {
+            undoStack.clear()
+        }
+        val bitmap = loaded.decoded?.bitmap
+        val effectiveLive = bundle.minimapState ?: if (switchedIsland) null else triggerMinimapState
+        panoCacheTracker.recordLoaded(
+            islandId = targetId,
+            stamp = loaded.stamp,
+            minimapState = bundle.minimapState,
+            bitmapWidth = bitmap?.width ?: 0,
+            bitmapHeight = bitmap?.height ?: 0,
+            sourceWidth = loaded.decoded?.sourceWidth ?: loaded.stamp?.panoW ?: 0,
+            sourceHeight = loaded.decoded?.sourceHeight ?: loaded.stamp?.panoH ?: 0,
+            triggerMinimapState = if (switchedIsland) null else triggerMinimapState,
+            triggeredDimReloadKey = decision.dimReloadKey,
+        )
+        _uiState.update { cur ->
+            if (cur.selectedIslandId != expectedCurrentId) return@update cur
+            val keepLocalOverrides = !switchedIsland &&
+                (saveMutex.isLocked || bundle.overrides.revision < cur.lastSavedRevision)
+            val nextOverrides = if (keepLocalOverrides) cur.overrides else bundle.overrides
+            val nextSavedRev = if (keepLocalOverrides) cur.lastSavedRevision else bundle.overrides.revision
+            val nextMerged = IslandTargetFilter.mergeObjects(bundle.objects, nextOverrides)
+            val nextEvaluated = IslandTargetFilter.evaluate(
+                objects = bundle.objects,
+                overrides = nextOverrides,
+                taskTag = cur.activeTaskTag,
+                completedIds = bundle.dailyProgress.completedIds,
+            )
+            val nextIslands = loaded.refreshedIslands ?: cur.islands.map { summary ->
+                if (summary.islandId == targetId) {
+                    summary.copy(
+                        displayName = bundle.meta.displayName.ifBlank { targetId },
+                        objectCount = nextMerged.size,
+                        treeCount = nextEvaluated.totalTrees,
+                        overrideRevision = nextOverrides.revision,
+                        includeZoneCount = nextOverrides.includeZones.size,
+                        excludeZoneCount = nextOverrides.excludeZones.size,
+                        updatedAt = bundle.meta.updatedAt,
+                        hasPanorama = bundle.hasPanorama,
+                    )
+                } else {
+                    summary
+                }
+            }
+            cur.copy(
+                islands = nextIslands,
+                selectedIslandId = targetId,
+                meta = bundle.meta,
+                rawObjects = bundle.objects,
+                mergedObjects = nextMerged,
+                overrides = nextOverrides,
+                dailyProgress = bundle.dailyProgress,
+                calibration = bundle.calibration,
+                minimapState = effectiveLive,
+                grid = bundle.grid,
+                panoramaBitmap = bitmap,
+                evaluated = nextEvaluated,
+                undoDepth = undoStack.size,
+                selectedNodeForDialog = if (switchedIsland) null else cur.selectedNodeForDialog,
+                isSelectedNodeCustom = if (switchedIsland) false else cur.isSelectedNodeCustom,
+                lastSavedRevision = nextSavedRev,
+            )
+        }
+    }
+
+    private data class LoadPayload(
+        val bundle: IslandMapBundle?,
+        val decoded: DecodedPanorama?,
+        val stamp: PanoCacheStamp?,
+        val watermark: Pair<Long, Long>,
+    )
+
+    private data class PollSnapshot(
+        val live: MinimapStateSnapshot?,
+        val progress: DailyProgress,
+        val diskOverrides: UserMapOverrides,
+        val diskStamp: PanoCacheStamp?,
+    )
+
+    private data class ReloadPayload(
+        val bundle: IslandMapBundle?,
+        val decoded: DecodedPanorama?,
+        val stamp: PanoCacheStamp?,
+        val refreshedIslands: List<IslandSummary>?,
+        val watermark: Pair<Long, Long>,
+    )
 
     // ── 交互模式与图层开关 ──
 
@@ -438,7 +641,22 @@ class IslandMapViewModel(
         }
     }
 
+    fun setActiveTaskTag(taskTag: String) {
+        val normalized = taskTag.trim()
+        if (normalized.isEmpty() || normalized == _uiState.value.activeTaskTag) return
+        _uiState.update { cur ->
+            val evaluated = IslandTargetFilter.evaluate(
+                objects = cur.rawObjects,
+                overrides = cur.overrides,
+                taskTag = normalized,
+                completedIds = cur.dailyProgress.completedIds,
+            )
+            cur.copy(activeTaskTag = normalized, evaluated = evaluated)
+        }
+    }
+
     fun toggleZoneTaskScope(isInclude: Boolean, zoneId: String) {
+        val fallbackTag = _uiState.value.activeTaskTag.ifBlank { MapFilterConstants.TASK_WOODCUTTING }
         mutateOverrides { cur ->
             val mapper: (MapZone) -> MapZone = { zone ->
                 if (zone.id != zoneId) {
@@ -447,12 +665,27 @@ class IslandMapViewModel(
                     val isAll = MapFilterConstants.TASK_ALL in zone.tasks
                     zone.copy(
                         tasks = if (isAll) {
-                            listOf(MapFilterConstants.TASK_WOODCUTTING)
+                            listOf(fallbackTag)
                         } else {
                             listOf(MapFilterConstants.TASK_ALL)
                         },
                     )
                 }
+            }
+            if (isInclude) {
+                cur.copy(includeZones = cur.includeZones.map(mapper))
+            } else {
+                cur.copy(excludeZones = cur.excludeZones.map(mapper))
+            }
+        }
+    }
+
+    fun setZoneTaskScope(isInclude: Boolean, zoneId: String, tasks: List<String>) {
+        val cleaned = tasks.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (cleaned.isEmpty()) return
+        mutateOverrides { cur ->
+            val mapper: (MapZone) -> MapZone = { zone ->
+                if (zone.id == zoneId) zone.copy(tasks = cleaned) else zone
             }
             if (isInclude) {
                 cur.copy(includeZones = cur.includeZones.map(mapper))

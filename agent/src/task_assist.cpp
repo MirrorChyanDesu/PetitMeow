@@ -287,23 +287,26 @@ ExplorationAssistResult run_exploration_assist(TaskContext& ctx, const Explorati
         const bool in_dlg_action_guard = (now - dlg_exit_t) < 0.55;
         const bool in_dlg_eat_guard = (now - dlg_exit_t) < 0.60;
 
-        // 优先级 3：自动吃食（冷却 4.2s / 连续2次无提升 8.0s，进食保护 2.4s）。
+        // 优先级 3：自动吃食（冷却 4.2s / 连续2次无提升 8.0s，进食保护 2.4s；#52 空闲预检防吞食）。
         auto lazy_eat_check = [&]() {
             if (!cfg.enable_auto_eat || !ctx.food || in_dlg_eat_guard) return;
             const double cd = (eat_no_gain_streak >= 2) ? 8.0 : 4.2;
             if ((now - last_eat_t) < cd) return;
             const auto fst = ctx.food->inspect(fv, *ctx.mapper);
-            if (fst.hunger_zero || fst.low_stamina_toast) {
-                const auto er = run_auto_eat(ctx, AutoEatConfig{}, false);
-                last_eat_t = ctx.clock->now_s();
-                if (er.outcome == EatOutcome::AteRestored) {
-                    ++res.eat_actions;
-                    eat_no_gain_streak = 0;
-                    eat_guard_until = last_eat_t + 2.40;
-                } else if (er.attempts > 0) {
-                    ++eat_no_gain_streak;
-                    eat_guard_until = last_eat_t + 2.40;
-                }
+            if (!fst.hunger_zero && !fst.low_stamina_toast) return;
+            // 使用工具/抛竿或打开地图/来电/对话/菜单时直接跳过，既不盲点也不累加无提升计数。
+            if (!is_pre_eat_hud_ready(ctx, fv, /*require_idle_hud=*/true)) return;
+            bool pre_blocked = false;
+            const auto er = run_safe_eat_guarded(ctx, AutoEatConfig{}, false, 1.2, 0.12, &pre_blocked);
+            if (pre_blocked) return;
+            last_eat_t = ctx.clock->now_s();
+            if (er.outcome == EatOutcome::AteRestored) {
+                ++res.eat_actions;
+                eat_no_gain_streak = 0;
+                eat_guard_until = last_eat_t + 2.40;
+            } else if (er.attempts > 0) {
+                ++eat_no_gain_streak;
+                eat_guard_until = last_eat_t + 2.40;
             }
         };
         lazy_eat_check();
@@ -456,13 +459,16 @@ ExplorationAssistResult run_exploration_assist(TaskContext& ctx, const Explorati
             }
         }
 
-        // 优先级 9：自动烹饪（15s 武装窗，仅在主世界持竿 HUD 隐藏时触发）。
+        // 优先级 9：自动烹饪（15s 武装窗，Stage 2/3 点击安全空白点 (590,660)，绝不发 keyevent 4）。
         if (cfg.enable_cooking && ctx.vision && !hud_idle) {
             const bool armed = (now <= cook_armed_until);
             if (auto ch = ctx.vision->cooking.detect(fv, *ctx.mapper, armed); ch.has_value()) {
                 const double cd = (ch->stage == CookStage::ShowcaseLeaves) ? 0.22 : 0.40;
                 if ((now - last_cook_t) >= cd) {
-                    (void)ctx.touch->click(ch->click_pt.x, ch->click_pt.y);
+                    const Point tap_pt = (ch->stage == CookStage::Skip)
+                                             ? ch->click_pt
+                                             : CookingDetector::safe_continue_point(*ctx.mapper);
+                    (void)ctx.touch->click(tap_pt.x, tap_pt.y);
                     ++res.cook_actions;
                     last_cook_t = now;
                     if (ch->stage == CookStage::Skip) {
@@ -562,6 +568,19 @@ AutoCookingResult run_auto_cooking(TaskContext& ctx, const AutoCookingConfig& cf
         if (!cap.ok()) { res.ok = false; res.message = "截屏失败: " + cap.error; break; }
         const ImageView fv = cap.value.view();
         const bool armed = (now <= armed_until);
+        const Point safe_cont_pt = CookingDetector::safe_continue_point(*ctx.mapper);
+
+        // 安全食材槽品质巡检：允许普通与蓝色品质，检测到紫色/金色高阶食材立即安全停机。
+        if (!armed) {
+            const auto slot_rep = CookingDetector::inspect_ingredient_slots(fv, *ctx.mapper);
+            if (slot_rep.blocked_reason == "purple_slot" || slot_rep.blocked_reason == "gold_slot") {
+                res.message = (slot_rep.blocked_reason == "gold_slot")
+                                  ? "检测到金色（顶级）食材槽位，安全停止自动烹饪"
+                                  : "检测到紫色（特优）食材槽位，安全停止自动烹饪";
+                detail::emit_warn(ctx, res.message);
+                break;
+            }
+        }
 
         if (cfg.skip_animation) {
             if (auto sk = ctx.vision->cooking.detect_skip(fv, *ctx.mapper); sk && (now - last_act) >= 0.40) {
@@ -583,7 +602,7 @@ AutoCookingResult run_auto_cooking(TaskContext& ctx, const AutoCookingConfig& cf
         }
         if (cfg.auto_confirm && (armed || !cfg.skip_animation)) {
             if (auto rw = ctx.vision->cooking.detect_reward(fv, *ctx.mapper); rw && (now - last_act) >= 0.40) {
-                (void)ctx.touch->click(rw->click_pt.x, rw->click_pt.y);
+                (void)ctx.touch->click(safe_cont_pt.x, safe_cont_pt.y);
                 ++res.rewards;
                 saw_reward_in_dish = true;
                 reward_miss_streak = 0;
@@ -600,7 +619,7 @@ AutoCookingResult run_auto_cooking(TaskContext& ctx, const AutoCookingConfig& cf
                 reward_miss_streak = 0;
             }
             if (auto sh = ctx.vision->cooking.detect_showcase(fv, *ctx.mapper); sh && (now - last_act) >= 0.22) {
-                (void)ctx.touch->click(sh->click_pt.x, sh->click_pt.y);
+                (void)ctx.touch->click(safe_cont_pt.x, safe_cont_pt.y);
                 ++res.showcases;
                 last_act = now;
                 last_seen = now;
@@ -689,27 +708,31 @@ static ExplorationAssistResult run_yellow_single(TaskContext& ctx, const YellowC
     detail::emit_info(ctx, "开始" + label + "监听（目标=" +
                                (cfg.max_catches > 0 ? (std::to_string(cfg.max_catches) + " 次") : std::string("持续")) + "）");
 
-    // 仅 PetitAutoBugCatch 接入缓存地图安全巡逻；PetitAutoTongs 及无缓存/禁用时严格保持原位监听。
+    // 统一接入 NavSession 导航架构（#166）：PetitAutoBugCatch ("bug_catch") 与 PetitAutoTongs ("tongs")
+    // 走同一套缓存地图安全巡逻生命周期，无缓存或禁用时静默退回原位监听。
+    const char* const task_tag = is_bug ? "bug_catch" : "tongs";
+    const char* const patrol_status = is_bug ? "bug_patrol" : "tongs_patrol";
+    const char* const hit_status = is_bug ? "bug_catch_hit" : "tongs_catch_hit";
     nav::NavSession nav;
     std::optional<VirtualJoystick> joy;
     std::vector<nav::TileCoord> waypoints;
     std::size_t wp_idx = 0;
     int wp_stall_steps = 0;
     std::int64_t last_override_rev = 0;
-    if (is_bug) {
+    {
         nav::NavSessionOptions opt{};
         opt.use_cached_map = cfg.use_cached_map;
         opt.island_id = cfg.island_id;
-        if (nav.try_attach(ctx, "bug_catch", opt)) {
+        if (nav.try_attach(ctx, task_tag, opt)) {
             joy.emplace(*ctx.touch, *ctx.mapper, *ctx.clock);
             last_override_rev = nav.overrides().revision;
-            waypoints = nav.build_patrol_waypoints("bug_catch", /*stride_tiles=*/6, /*max_points=*/32);
+            waypoints = nav.build_patrol_waypoints(task_tag, /*stride_tiles=*/6, /*max_points=*/32);
         }
     }
-    struct BugNavExitGuard {
+    struct YellowNavExitGuard {
         nav::NavSession& nav_ref;
         std::optional<VirtualJoystick>& joy_ref;
-        ~BugNavExitGuard() noexcept {
+        ~YellowNavExitGuard() noexcept {
             if (joy_ref.has_value()) joy_ref->release_all();
             if (nav_ref.active()) {
                 try {
@@ -733,7 +756,7 @@ static ExplorationAssistResult run_yellow_single(TaskContext& ctx, const YellowC
             nav.poll_overrides();
             if (nav.overrides().revision != last_override_rev) {
                 last_override_rev = nav.overrides().revision;
-                waypoints = nav.build_patrol_waypoints("bug_catch", /*stride_tiles=*/6, /*max_points=*/32);
+                waypoints = nav.build_patrol_waypoints(task_tag, /*stride_tiles=*/6, /*max_points=*/32);
                 wp_idx = 0;
                 wp_stall_steps = 0;
             }
@@ -743,11 +766,11 @@ static ExplorationAssistResult run_yellow_single(TaskContext& ctx, const YellowC
         if (!cap.ok()) { res.ok = false; res.message = "截屏失败: " + cap.error; break; }
         const ImageView fv = cap.value.view();
         const double now = ctx.clock->now_s();
-        if (cfg.auto_eat && ctx.food) {
+        if (cfg.auto_eat && ctx.food && is_pre_eat_hud_ready(ctx, fv, /*require_idle_hud=*/true)) {
             const auto fst = ctx.food->inspect(fv, *ctx.mapper);
             if (fst.hunger_zero || fst.low_stamina_toast) {
                 if (joy.has_value()) joy->release_move();
-                if (run_auto_eat(ctx, AutoEatConfig{}, false).outcome == EatOutcome::AteRestored) {
+                if (run_safe_eat_guarded(ctx, AutoEatConfig{}, false).outcome == EatOutcome::AteRestored) {
                     ++res.eat_actions;
                 }
             }
@@ -770,7 +793,7 @@ static ExplorationAssistResult run_yellow_single(TaskContext& ctx, const YellowC
                 caught_this_tick = true;
                 if (nav.active()) {
                     nav.notify_event_completed();
-                    nav.publish_state("bug_catch_hit", std::nullopt, {}, false);
+                    nav.publish_state(hit_status, std::nullopt, {}, false);
                 }
             }
         }
@@ -809,9 +832,9 @@ static ExplorationAssistResult run_yellow_single(TaskContext& ctx, const YellowC
                         const double before_dist =
                             std::hypot(wp.center_x() - pre_step.x, wp.center_y() - pre_step.y);
                         Image cur_frame;
-                        // 每拍最多推进 1 个短步，保持捕虫黄标检测响应速度。
+                        // 每拍最多推进 1 个短步，保持黄标检测响应速度。
                         const bool reached = nav.step_along_path(
-                            ctx, *joy, cap.value, cur_frame, path, /*max_steps=*/1, "bug_patrol");
+                            ctx, *joy, cap.value, cur_frame, path, /*max_steps=*/1, patrol_status);
                         const nav::Pose2D after = nav.pose();
                         const double after_dist =
                             std::hypot(wp.center_x() - after.x, wp.center_y() - after.y);
@@ -832,10 +855,10 @@ static ExplorationAssistResult run_yellow_single(TaskContext& ctx, const YellowC
                         (void)nav.maybe_reprobe(ctx, nav.is_stalled(), /*target_missing=*/false);
                     }
                 } else {
-                    nav.publish_state("bug_patrol", waypoints[wp_idx], {}, false);
+                    nav.publish_state(patrol_status, waypoints[wp_idx], {}, false);
                 }
             } else {
-                nav.publish_state("bug_patrol", std::nullopt, {}, false);
+                nav.publish_state(patrol_status, std::nullopt, {}, false);
             }
         }
         ctx.clock->sleep_s(0.10);

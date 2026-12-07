@@ -10,6 +10,11 @@
 
 ### ✨ 新功能
 
+- (统一寻路架构全面升级、自动寻海与友邻聊天全特性) 完整移植并移动端适配 `pr/woodcutting-minimap` 全部 9 轮实机调教算法与上游 `MaaPetit v0.2.0` / PR `#33` 核心特性，将全部 9 项导航相关任务统一规整至 `petit::nav::NavSession`（`Woodcutting` / `CoastalFishing` / `RiverFishing` / `BazaarFishing` / `CoastalPickup` / `BugCatch` / `TongsCatch` / `NpcChat` / `AutoNavigate` / `NavigateToCoast`）：
+  - **球面全景建图与地形升级**：四边见海自适应扫图（最高 `12×8`，暗角深海与角落重试）、球面+针孔解析逆投影 LUT、同态高通去暗角、3-DOF 多父节点图 + Huber SE(2) IRLS 闭环平差、6-DOF 仿射海礁精配、紧包围盒 Voronoi 窄缝去条纹融合、折叠/退化缓存与更新失配拒写守卫；升级展平果树找回、青顶屋保真、4 向悬崖/深海/测地线瀑布栅格、危险边软绕行缓冲（`>=2.2`/`>=4.5`）与平地标定走廊搜索。
+  - **全屏零盲区定位、多速度标定、夜间砍树与自动寻海**：全屏 3 级定位器 + 4 向离屏箭头环（修 `by=81` 顶边与 `x<54` 左下盲区，实机圆角箭头最小外接三角形 + 对称离群边比规则）、统一视口→全景高通配准映射、VO 空间分桶防浮标假卡与防雪地假停滞、非正前移动航向护栏、多速度平地标定、未知朝向校准、暗夜 3D 树干检测与单挥试探砍树；新增 `NavSession::navigate_to_coast` / `PetitAutoNavigate(target_type="coast")`（实机已见海直出 → 缓存岛外海 A* 直达 → 无缓存 M 图 360° 外海方位兜底）并在「一键海钓」/「赶海」开局默认启用 `auto_nav_to_coast`。
+  - **上游 `v0.2.0` 巡海钓鱼与 PR `#33` 友邻聊天**：移植纯 C++20 精确 L2 EDT 2D 距离场等高线纯追踪（`shore_mode="contour_2d"` 默认）、半岛对岸海忽略、脚前水走廊凹湾门控、旋转感知弧线进度、远海地平线返海、绕障中止海向回退、`SmoothTurnServo` `0.48s` 后退掉头、日落 `13×13` Top-Hat 红圈、`#52` 空闲防吞食预检、`#53` 抛竿缺体力收竿补食重锁、做菜蓝品放行 + `(590,660)` 安全点击与 `【焕彩】` 识别；补齐 `PetitNpcChat` 17 位友邻预设、4 对双向异体字别名、手机端 M 图自动选人点追踪、非目标名牌 1 次退出拒接、`2×` 硬超时 + 取消弹窗 3 次熔断、免输入偏好规则与暗色胶囊兜底。
+  - **Android 小地图全景缓存自动失效与配置同步**：新增 `PanoCacheTracker` 与 `loadLatestActiveMinimapState` 水位线防劫持机制，重扫/切岛后自动热替换 `IslandMapViewModel` 与 `FloatingMinimapController` 全景底图与格网；`interface.json` 扩展至 136 项选项并对齐 9 项任务区域标签。
 - (岛屿建图与自动砍树摇果 · M2) 扩展 MAA PI V2 资源包至 **28 项任务、6 大分组（新增 `mapping` 地图与采集）、6 套一键预设（新增 `AutoWoodcutting` 自动砍树摇果）、120 个选项、27 个 C++ 自定义动作与 9 份 Pipeline JSON（新增 `nav_map.json`）**：
   - `PetitIslandMapInit`：最小缩放 `3×3`–`4×4` 蛇形拖扫、`H_rect` 梯形矫正拼接、岛屿指纹识别与安全射线步速自标定（Shizuku/Root 自动双指捏合，无障碍提示手动缩放）。
   - `PetitIslandMapUpdate`：刚体配准重采样至上一版全景帧，摇空果树 `<=0.45` 格防退化，100% 保留 `user_overrides.json`。

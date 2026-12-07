@@ -85,6 +85,9 @@ struct StitchConfig {
     int feather_px = 48;
     int refine_radius_px = 20;
     FeatureMatchCallback feature_cb;
+    // 默认关闭以保持既有单测行为一致；Wave 2 建图流程按需开启球面展平与多父节点图拼接。
+    bool apply_spherical_unwarp = false;
+    bool use_advanced_graph_stitch = false;
 };
 
 struct StitchResult {
@@ -116,5 +119,33 @@ std::optional<std::pair<std::string, double>> match_cached_island_by_ncc(
     const ImageView& center_frame,
     const std::vector<std::pair<std::string, Image>>& candidates,
     double min_ncc = 0.78);
+
+// 去暗角对数同态高通中心帧 NCC（支持 ±max_angle_deg 小角度与全景图滑窗比对）。
+double compute_highpass_center_ncc(const ImageView& a,
+                                   const ImageView& b,
+                                   double max_angle_deg = 6.0);
+
+struct IslandMatchCandidate {
+    std::string island_id;
+    std::string display_name;
+    std::string center_dhash;
+    Image center_thumb;
+    Image pano_image;
+};
+
+struct HighpassIslandMatchOptions {
+    double ncc_thresh = 0.58;
+    double unique_same_name_thresh = 0.42;
+    int dhash_max_hamming = 8;
+    double max_angle_deg = 6.0;
+};
+
+// 高通 + dHash + 唯一同名降阈联合岛屿匹配：
+// 主阈值 >= 0.58（同名 +0.02 排序加成），唯一同名可降阈至 >= 0.42，无图时允许同名 dHash 汉明距 <= 8 兜底。
+std::optional<std::pair<std::string, double>> match_existing_island_id_highpass(
+    const ImageView& center_frame,
+    std::string_view planet_name,
+    const std::vector<IslandMatchCandidate>& candidates,
+    const HighpassIslandMatchOptions& opts = {});
 
 } // namespace petit::nav

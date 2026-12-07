@@ -86,6 +86,11 @@ struct CoastlineAnalysis {
     std::optional<double> ahead_edge_x_720;
     std::optional<double> side_edge_x_720;
     std::optional<double> steer_err_x_720;
+    // v0.2.0 凹湾门控与远海地平线回岸指标（均带安全 0.0 默认值）。
+    double ahead_corridor_water_ratio = 0.0; // 720p x=540..740, y=230..410
+    double front_ocean_ratio = 0.0;          // 720p x=480..800, y=110..260
+    double horizon_ocean_ratio = 0.0;        // 720p x=12%..88%, y=0..30%
+    double inward_bend_px = 0.0;             // (ahead_edge_x - side_edge_x) * inland_sign
 };
 
 struct BridgeGlideDecision {
@@ -166,6 +171,7 @@ double bazaar_cast_ellipse_ratio(double x_720, double y_720);
 
 // ---- 水岸线估计、过桥盲走、障碍检测与陆地帧差 ----
 OceanSide detect_ocean_side(const ImageView& mask_small);
+double ahead_horizon_ocean_ratio(const ImageView& mask_small);
 CoastlineAnalysis analyze_coastline(const ImageView& mask_small,
                                     OceanSide active_side,
                                     double desired_offset_px_720 = 165.0);
@@ -243,6 +249,8 @@ public:
 
     static std::optional<BobberHit> detect_red_land_ring(const ImageView& frame_bgr,
                                                          const CoordMapper& mapper);
+    // 纯 C++20 可分离 13x13 灰度顶帽滤波：从日落暖红沙滩中分离细红色瞄准环。
+    static Image red_prominence_tophat_13x13(const ImageView& bgr);
 
 private:
     static Image make_whiteness_highpass(const ImageView& bgr);

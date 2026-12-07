@@ -213,7 +213,10 @@ fun IslandMapEditorScreen(
                                     },
                                     onClick = {
                                         islandMenuExpanded = false
-                                        viewModel.selectIsland(item.islandId)
+                                        viewModel.selectIsland(
+                                            islandId = item.islandId,
+                                            forceReload = item.islandId == state.selectedIslandId,
+                                        )
                                         viewport.reset()
                                     },
                                 )
@@ -461,7 +464,7 @@ fun IslandMapEditorScreen(
                         onSelectBrushKind = viewModel::setBlockBrushKind,
                         onUpdateLayers = viewModel::updateLayers,
                         onRenameZone = { isInc, zone -> renameTarget = RenameZoneTarget(isInc, zone) },
-                        onToggleZoneScope = viewModel::toggleZoneTaskScope,
+                        onSetZoneScope = viewModel::setZoneTaskScope,
                         onDeleteZone = viewModel::deleteZone,
                         onClearZones = { confirmClearZones = true },
                         onResetFalsePositives = viewModel::resetFalsePositives,
@@ -503,7 +506,7 @@ fun IslandMapEditorScreen(
                         onSelectBrushKind = viewModel::setBlockBrushKind,
                         onUpdateLayers = viewModel::updateLayers,
                         onRenameZone = { isInc, zone -> renameTarget = RenameZoneTarget(isInc, zone) },
-                        onToggleZoneScope = viewModel::toggleZoneTaskScope,
+                        onSetZoneScope = viewModel::setZoneTaskScope,
                         onDeleteZone = viewModel::deleteZone,
                         onClearZones = { confirmClearZones = true },
                         onResetFalsePositives = viewModel::resetFalsePositives,
@@ -856,7 +859,7 @@ private fun EditorInspectorPanel(
     onSelectBrushKind: (String) -> Unit,
     onUpdateLayers: ((MapLayerVisibility) -> MapLayerVisibility) -> Unit,
     onRenameZone: (isInclude: Boolean, zone: MapZone) -> Unit,
-    onToggleZoneScope: (isInclude: Boolean, zoneId: String) -> Unit,
+    onSetZoneScope: (isInclude: Boolean, zoneId: String, tasks: List<String>) -> Unit,
     onDeleteZone: (isInclude: Boolean, zoneId: String) -> Unit,
     onClearZones: () -> Unit,
     onResetFalsePositives: () -> Unit,
@@ -1048,7 +1051,7 @@ private fun EditorInspectorPanel(
                     isInclude = true,
                     treeCount = IslandTargetFilter.countTreesInZone(state.mergedObjects, zone),
                     onRename = { onRenameZone(true, zone) },
-                    onToggleScope = { onToggleZoneScope(true, zone.id) },
+                    onSelectScope = { tasks -> onSetZoneScope(true, zone.id, tasks) },
                     onDelete = { onDeleteZone(true, zone.id) },
                 )
             }
@@ -1058,7 +1061,7 @@ private fun EditorInspectorPanel(
                     isInclude = false,
                     treeCount = IslandTargetFilter.countTreesInZone(state.mergedObjects, zone),
                     onRename = { onRenameZone(false, zone) },
-                    onToggleScope = { onToggleZoneScope(false, zone.id) },
+                    onSelectScope = { tasks -> onSetZoneScope(false, zone.id, tasks) },
                     onDelete = { onDeleteZone(false, zone.id) },
                 )
             }
@@ -1080,16 +1083,39 @@ private fun LayerChip(
 }
 
 @Composable
+private fun zoneTaskTagLabel(tag: String): String = when (tag.lowercase()) {
+    MapFilterConstants.TASK_ALL -> stringResource(R.string.map_zone_scope_all)
+    MapFilterConstants.TASK_WOODCUTTING -> stringResource(R.string.map_zone_scope_woodcutting)
+    MapFilterConstants.TASK_COASTAL_FISHING -> stringResource(R.string.map_zone_scope_coastal_fishing)
+    MapFilterConstants.TASK_RIVER_FISHING -> stringResource(R.string.map_zone_scope_river_fishing)
+    MapFilterConstants.TASK_BAZAAR_FISHING -> stringResource(R.string.map_zone_scope_bazaar_fishing)
+    MapFilterConstants.TASK_COASTAL_PICKUP -> stringResource(R.string.map_zone_scope_coastal_pickup)
+    MapFilterConstants.TASK_BUG_CATCH -> stringResource(R.string.map_zone_scope_bug_catch)
+    MapFilterConstants.TASK_TONGS -> stringResource(R.string.map_zone_scope_tongs)
+    MapFilterConstants.TASK_NPC_CHAT -> stringResource(R.string.map_zone_scope_npc_chat)
+    MapFilterConstants.TASK_AUTO_NAVIGATE -> stringResource(R.string.map_zone_scope_auto_navigate)
+    else -> tag
+}
+
+@Composable
 private fun ZoneRow(
     zone: MapZone,
     isInclude: Boolean,
     treeCount: Int,
     onRename: () -> Unit,
-    onToggleScope: () -> Unit,
+    onSelectScope: (List<String>) -> Unit,
     onDelete: () -> Unit,
 ) {
     val dotColor = if (isInclude) Color(0xFF16A34A) else Color(0xFFDC2626)
-    val isAllScope = MapFilterConstants.TASK_ALL in zone.tasks
+    val primaryTag = when {
+        MapFilterConstants.TASK_ALL in zone.tasks -> MapFilterConstants.TASK_ALL
+        zone.tasks.isNotEmpty() -> zone.tasks.first()
+        else -> MapFilterConstants.TASK_WOODCUTTING
+    }
+    var scopeMenuExpanded by remember { mutableStateOf(false) }
+    val selectableTags = remember {
+        listOf(MapFilterConstants.TASK_ALL) + MapFilterConstants.ALL_NAVIGATION_TASK_TAGS
+    }
     Surface(
         shape = RoundedCornerShape(MaaDesignTokens.CornerRadius.inner),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1124,16 +1150,41 @@ private fun ZoneRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            TextButton(
-                onClick = onToggleScope,
-                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-            ) {
-                Text(
-                    text = stringResource(
-                        if (isAllScope) R.string.map_zone_scope_all else R.string.map_zone_scope_woodcutting,
-                    ),
-                    style = MaterialTheme.typography.labelSmall,
-                )
+            Box {
+                TextButton(
+                    onClick = { scopeMenuExpanded = true },
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                ) {
+                    Text(
+                        text = zoneTaskTagLabel(primaryTag),
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                DropdownMenu(
+                    expanded = scopeMenuExpanded,
+                    onDismissRequest = { scopeMenuExpanded = false },
+                ) {
+                    for (tag in selectableTags) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = zoneTaskTagLabel(tag),
+                                    fontWeight = if (tag.equals(primaryTag, ignoreCase = true)) {
+                                        FontWeight.SemiBold
+                                    } else {
+                                        FontWeight.Normal
+                                    },
+                                )
+                            },
+                            onClick = {
+                                scopeMenuExpanded = false
+                                onSelectScope(listOf(tag))
+                            },
+                        )
+                    }
+                }
             }
             IconButton(onClick = onRename, modifier = Modifier.size(28.dp)) {
                 Icon(

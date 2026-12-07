@@ -929,20 +929,69 @@ PETIT_TEST(M4AutoBugCatchCachedPatrolAvoidsBlockedAndZones) {
     EXPECT_TRUE(snap.value.targets_done >= 1);
     EXPECT_TRUE(std::hypot(snap.value.player_x - 4.5, snap.value.player_y - 3.5) > 0.25);
 
-    // 5c. PetitAutoTongs 在同一缓存岛屿下必须保持 100% 原位（零开图、零移动、零点击）。
+    // 5c. 规范化后的 PetitAutoTongs：(i) use_cached_map=false 时必须保持 100% 原位（零开图、零移动、零点击）；
+    // (ii) use_cached_map=true 时接入 NavSession("tongs")，遵守 include_zones/exclude_zones 并干净释放触摸。
     tb.reset_counters();
     M4ScriptFrames plain_frames([&](int) { return plain_world; });
     ctx.frames = &plain_frames;
-    petit::YellowCatchTaskConfig tcfg{};
-    tcfg.max_ticks = 4;
-    tcfg.auto_eat = false;
-    tcfg.use_cached_map = true;
-    tcfg.island_id = ov.island_id;
-    const auto tres = petit::run_auto_tongs(ctx, tcfg);
-    EXPECT_TRUE(tres.ok);
-    EXPECT_EQ(tres.tongs_caught, 0);
+    petit::YellowCatchTaskConfig tcfg_off{};
+    tcfg_off.max_ticks = 4;
+    tcfg_off.auto_eat = false;
+    tcfg_off.use_cached_map = false;
+    tcfg_off.island_id = ov.island_id;
+    const auto tres_off = petit::run_auto_tongs(ctx, tcfg_off);
+    EXPECT_TRUE(tres_off.ok);
+    EXPECT_EQ(tres_off.tongs_caught, 0);
     EXPECT_TRUE(tb.ops.empty());
     EXPECT_EQ(guard.active_count(), 0);
+
+    // 写入 revision=3 含 tongs 专属允许/禁止区的 user_overrides.json，校验 NavSession("tongs") 区域约束与巡逻接线。
+    {
+        nav::UserMapOverrides ov3 = ov;
+        ov3.revision = 3;
+        ov3.include_zones.push_back({"tongs_shore", "Shore", 3.0, 2.0, 6.0, 12.0, {"tongs"}});
+        ov3.exclude_zones.push_back({"tongs_excl", "Reef", 3.0, 8.0, 4.0, 4.0, {"tongs"}});
+        EXPECT_TRUE(nav::save_user_overrides(idir / "user_overrides.json", ov3).ok());
+
+        nav::NavSession tongs_nav;
+        nav::NavSessionOptions topt{};
+        topt.island_id = ov.island_id;
+        topt.allow_initial_map_open = false;
+        EXPECT_TRUE(tongs_nav.try_attach(ctx, "tongs", topt));
+        EXPECT_EQ(tongs_nav.profile(), nav::NavTaskProfile::TongsCatch);
+        const auto twps = tongs_nav.build_patrol_waypoints("tongs", 3, 32);
+        EXPECT_TRUE(twps.size() >= std::size_t{2});
+        for (const auto& wp : twps) {
+            EXPECT_EQ(tongs_nav.grid().cell_kind(wp.gx, wp.gy), nav::GridCellKind::Walkable);
+            EXPECT_TRUE(tongs_nav.is_point_allowed(static_cast<float>(wp.center_x()),
+                                                   static_cast<float>(wp.center_y()),
+                                                   "tongs"));
+        }
+        EXPECT_FALSE(tongs_nav.is_point_allowed(3.5f, 9.5f, "tongs"));
+        EXPECT_FALSE(tongs_nav.is_point_allowed(15.5f, 5.5f, "tongs"));
+    }
+
+    tb.reset_counters();
+    M4ScriptFrames tongs_frames([&](int) { return tb.map_open ? map_frame : plain_world; });
+    ctx.frames = &tongs_frames;
+    petit::YellowCatchTaskConfig tcfg_on{};
+    tcfg_on.max_ticks = 4;
+    tcfg_on.auto_eat = false;
+    tcfg_on.use_cached_map = true;
+    tcfg_on.island_id = ov.island_id;
+    const auto tres_on = petit::run_auto_tongs(ctx, tcfg_on);
+    EXPECT_TRUE(tres_on.ok);
+    EXPECT_EQ(tres_on.tongs_caught, 0);
+    EXPECT_EQ(tb.phone_clicks, 1);
+    EXPECT_EQ(tb.map_close_clicks, 1);
+    EXPECT_TRUE(tb.joystick_ops >= 1);
+    EXPECT_EQ(guard.active_count(), 0);
+    expect_no_keyevent4(logs);
+
+    const auto tongs_snap = nav::load_minimap_state(idir / "minimap_state.json");
+    EXPECT_TRUE(tongs_snap.ok());
+    EXPECT_EQ(tongs_snap.value.status, std::string("idle"));
+    EXPECT_EQ(tongs_snap.value.revision, std::int64_t{3});
 }
 
 // 6. NPC 聊天不透明 FNV-1a 会话锚点预接近 + 锚点刷新 + 严格零 PII（日志 / METRIC / minimap_state.json）。

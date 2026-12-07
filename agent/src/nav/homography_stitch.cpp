@@ -1,4 +1,5 @@
 #include "petit/nav/homography_stitch.hpp"
+#include "petit/nav/spherical_stitch.hpp"
 
 #include <algorithm>
 #include <array>
@@ -706,6 +707,12 @@ Result<StitchResult> stitch_panorama_serpentine(const std::vector<StitchTileInpu
     if (tiles.empty()) {
         return Result<StitchResult>::failure("stitch_panorama_serpentine: 输入瓦片为空");
     }
+    if (cfg.use_advanced_graph_stitch || cfg.apply_spherical_unwarp) {
+        AdvancedStitchConfig acfg{};
+        acfg.apply_spherical_unwarp = cfg.apply_spherical_unwarp;
+        acfg.min_overlap_ncc = std::clamp(cfg.min_pair_ncc, 0.25, 0.85);
+        return stitch_panorama_grid_advanced(tiles, acfg);
+    }
 
     std::vector<Image> prepped(tiles.size());
     for (std::size_t i = 0; i < tiles.size(); ++i) {
@@ -1088,6 +1095,274 @@ std::optional<std::pair<std::string, double>> match_cached_island_by_ncc(
         }
     }
     return best;
+}
+
+namespace {
+
+Image crop_center_gray72(const ImageView& v) {
+    if (v.empty()) {
+        return {};
+    }
+    const int w = v.width();
+    const int h = v.height();
+    if (std::min(w, h) < 24) {
+        return ensure_gray8(v);
+    }
+    const int cw = std::max(8, static_cast<int>(std::lround(static_cast<double>(w) * 0.72)));
+    const int ch = std::max(8, static_cast<int>(std::lround(static_cast<double>(h) * 0.72)));
+    const int x0 = (w - cw) / 2;
+    const int y0 = (h - ch) / 2;
+    return ensure_gray8(v.subview({x0, y0, cw, ch}));
+}
+
+double buf_std_f32_local(const std::vector<float>& v) {
+    if (v.empty()) {
+        return 0.0;
+    }
+    double sum = 0.0;
+    for (float x : v) sum += static_cast<double>(x);
+    const double m = sum / static_cast<double>(v.size());
+    double acc = 0.0;
+    for (float x : v) {
+        const double d = static_cast<double>(x) - m;
+        acc += d * d;
+    }
+    return std::sqrt(std::max(0.0, acc / static_cast<double>(v.size())));
+}
+
+double slide_ncc_angles_f32(const std::vector<float>& pano,
+                            int pw,
+                            int ph,
+                            const std::vector<float>& query,
+                            int qw,
+                            int qh,
+                            const std::vector<double>& angles_deg) {
+    if (qw > pw || qh > ph || std::min(qw, qh) < 8) {
+        return -1.0;
+    }
+    double best = -1.0;
+    for (double ang : angles_deg) {
+        const float* tpl_ptr = query.data();
+        int tw = qw;
+        int th = qh;
+        std::vector<float> cropped;
+        if (std::abs(ang) >= 1e-4) {
+            const double rad = (-ang) * kDegToRad;
+            const double c = std::cos(rad);
+            const double s = std::sin(rad);
+            const double cx = qw * 0.5;
+            const double cy = qh * 0.5;
+            Affine2x3 m_rot{};
+            m_rot.a = {c, s, (1.0 - c) * cx - s * cy, -s, c, s * cx + (1.0 - c) * cy};
+            const auto rot = detail::warp_affine_f32(query.data(), qw, qh, m_rot, qw, qh, 0.0f, false);
+            const int px = std::max(2, static_cast<int>(std::ceil(qh * 0.5 * std::abs(std::sin(ang * kDegToRad)))));
+            const int py = std::max(2, static_cast<int>(std::ceil(qw * 0.5 * std::abs(std::sin(ang * kDegToRad)))));
+            if (qw - 2 * px < 12 || qh - 2 * py < 12) {
+                continue;
+            }
+            tw = qw - 2 * px;
+            th = qh - 2 * py;
+            cropped.resize(static_cast<std::size_t>(tw * th));
+            for (int y = 0; y < th; ++y) {
+                std::memcpy(cropped.data() + static_cast<std::size_t>(y * tw),
+                            rot.data() + static_cast<std::size_t>((py + y) * qw + px),
+                            static_cast<std::size_t>(tw) * sizeof(float));
+            }
+            tpl_ptr = cropped.data();
+        }
+        if (tw > pw || th > ph) {
+            continue;
+        }
+        int rw = 0, rh = 0;
+        const auto resp = detail::match_template_ccoeff_normed_f32(
+            pano.data(), pw, ph, tpl_ptr, tw, th, &rw, &rh);
+        for (float val : resp) {
+            if (std::isfinite(val)) {
+                best = std::max(best, static_cast<double>(val));
+            }
+        }
+    }
+    return best;
+}
+
+std::optional<std::uint64_t> parse_dhash_hex64(std::string_view hex) {
+    if (hex.size() != 16) {
+        return std::nullopt;
+    }
+    std::uint64_t out = 0;
+    for (unsigned char c : hex) {
+        out <<= 4;
+        if (c >= '0' && c <= '9') {
+            out |= static_cast<std::uint64_t>(c - '0');
+        } else if (c >= 'a' && c <= 'f') {
+            out |= static_cast<std::uint64_t>(10 + (c - 'a'));
+        } else if (c >= 'A' && c <= 'F') {
+            out |= static_cast<std::uint64_t>(10 + (c - 'A'));
+        } else {
+            return std::nullopt;
+        }
+    }
+    return out;
+}
+
+std::string trim_ascii_ws(std::string_view sv) {
+    std::size_t a = 0;
+    std::size_t b = sv.size();
+    while (a < b && (sv[a] == ' ' || sv[a] == '\t' || sv[a] == '\r' || sv[a] == '\n')) ++a;
+    while (b > a && (sv[b - 1] == ' ' || sv[b - 1] == '\t' || sv[b - 1] == '\r' || sv[b - 1] == '\n')) --b;
+    return std::string(sv.substr(a, b - a));
+}
+
+} // namespace
+
+double compute_highpass_center_ncc(const ImageView& a,
+                                   const ImageView& b,
+                                   double max_angle_deg) {
+    if (a.empty() || b.empty()) {
+        return -1.0;
+    }
+    const Image qa = crop_center_gray72(a);
+    const Image gb_full = ensure_gray8(b);
+    if (qa.empty() || gb_full.empty() || std::min(qa.width(), qa.height()) < 8 ||
+        std::min(gb_full.width(), gb_full.height()) < 8) {
+        return -1.0;
+    }
+
+    const double lim = std::max(0.0, max_angle_deg);
+    double best = -1.0;
+
+    // 1. 同尺度缩略图比对（原始灰度 + 去暗角对数同态高通，含小角度补偿）。
+    auto eval_thumb_pair = [&](const Image& ref_g) {
+        constexpr int kTw = 160;
+        constexpr int kTh = 96;
+        const Image qs = resize(qa.view(), kTw, kTh, InterpMode::Area);
+        const Image rs = resize(ref_g.view(), kTw, kTh, InterpMode::Area);
+        const double raw_ncc = overlap_zncc(rs.view(), qs.view(), 0, 0, 1, 16);
+        if (std::isfinite(raw_ncc)) {
+            best = std::max(best, raw_ncc);
+        }
+        const auto q_hp = compute_homomorphic_highpass(qs.view());
+        const auto r_hp = compute_homomorphic_highpass(rs.view());
+        if (buf_std_f32_local(q_hp) >= 0.12 && buf_std_f32_local(r_hp) >= 0.12) {
+            best = std::max(best, detail::zncc_f32(r_hp.data(), q_hp.data(), q_hp.size(), nullptr, 16));
+            if (lim >= 1.0) {
+                std::vector<double> angs{-lim, lim};
+                if (lim >= 3.0) {
+                    angs.push_back(-lim * 0.5);
+                    angs.push_back(lim * 0.5);
+                }
+                best = std::max(best, slide_ncc_angles_f32(r_hp, kTw, kTh, q_hp, kTw, kTh, angs));
+            }
+        }
+    };
+
+    const bool b_is_thumb = (gb_full.width() <= 200 && gb_full.height() <= 140);
+    eval_thumb_pair(b_is_thumb ? gb_full : crop_center_gray72(b));
+
+    // 2. 若 b 为更大全景图（pano_rect.png），在降采样全景上执行去暗角高通 ±max_angle_deg 滑窗匹配。
+    if (gb_full.width() >= qa.width() && gb_full.height() >= qa.height() &&
+        (gb_full.width() > qa.width() * 11 / 10 || gb_full.height() > qa.height() * 11 / 10)) {
+        const double scale = std::min(1.0, 320.0 / static_cast<double>(std::max(gb_full.width(), gb_full.height())));
+        const int pw = std::max(16, static_cast<int>(gb_full.width() * scale));
+        const int ph = std::max(16, static_cast<int>(gb_full.height() * scale));
+        const int qw = std::max(12, static_cast<int>(qa.width() * scale));
+        const int qh = std::max(12, static_cast<int>(qa.height() * scale));
+        if (qw <= pw && qh <= ph) {
+            const Image ps = resize(gb_full.view(), pw, ph, InterpMode::Area);
+            const Image qs = resize(qa.view(), qw, qh, InterpMode::Area);
+            std::vector<double> angles{0.0};
+            if (lim >= 1.0 && std::min(qw, qh) >= 28) {
+                angles = {-lim, 0.0, lim};
+            }
+            const auto p_hp = compute_homomorphic_highpass(ps.view());
+            const auto q_hp = compute_homomorphic_highpass(qs.view());
+            if (buf_std_f32_local(p_hp) >= 0.12 && buf_std_f32_local(q_hp) >= 0.12) {
+                best = std::max(best, slide_ncc_angles_f32(p_hp, pw, ph, q_hp, qw, qh, angles));
+            }
+            std::vector<float> p_raw(static_cast<std::size_t>(pw * ph));
+            std::vector<float> q_raw(static_cast<std::size_t>(qw * qh));
+            for (int y = 0; y < ph; ++y) {
+                const std::uint8_t* r = ps.row(y);
+                for (int x = 0; x < pw; ++x) p_raw[static_cast<std::size_t>(y * pw + x)] = static_cast<float>(r[x]);
+            }
+            for (int y = 0; y < qh; ++y) {
+                const std::uint8_t* r = qs.row(y);
+                for (int x = 0; x < qw; ++x) q_raw[static_cast<std::size_t>(y * qw + x)] = static_cast<float>(r[x]);
+            }
+            if (buf_std_f32_local(p_raw) >= 1.0 && buf_std_f32_local(q_raw) >= 1.0) {
+                best = std::max(best, slide_ncc_angles_f32(p_raw, pw, ph, q_raw, qw, qh, {0.0}));
+            }
+        }
+    }
+    return best;
+}
+
+std::optional<std::pair<std::string, double>> match_existing_island_id_highpass(
+    const ImageView& center_frame,
+    std::string_view planet_name,
+    const std::vector<IslandMatchCandidate>& candidates,
+    const HighpassIslandMatchOptions& opts) {
+    if (center_frame.empty() || candidates.empty()) {
+        return std::nullopt;
+    }
+    const std::string trimmed_name = trim_ascii_ws(planet_name);
+    const std::string target_slug = slugify_island_name(trimmed_name);
+    const bool has_distinct_name =
+        !trimmed_name.empty() && target_slug != "home" && target_slug != "island";
+    const std::uint64_t query_dhash = compute_dhash64(center_frame);
+
+    std::optional<std::pair<std::string, double>> best;
+    double best_rank = -1.0;
+    std::vector<std::pair<std::string, double>> same_name_entries;
+    std::optional<std::pair<int, std::string>> dhash_fallback;
+
+    for (const auto& cand : candidates) {
+        if (cand.island_id.empty()) {
+            continue;
+        }
+        const bool same_name = (slugify_island_name(trim_ascii_ws(cand.display_name)) == target_slug);
+        double ncc = -1.0;
+        if (!cand.center_thumb.empty()) {
+            ncc = std::max(ncc, compute_highpass_center_ncc(center_frame, cand.center_thumb.view(), opts.max_angle_deg));
+        }
+        if (!cand.pano_image.empty()) {
+            ncc = std::max(ncc, compute_highpass_center_ncc(center_frame, cand.pano_image.view(), opts.max_angle_deg));
+        }
+        if (same_name) {
+            same_name_entries.emplace_back(cand.island_id, ncc);
+        }
+        if (ncc >= opts.ncc_thresh) {
+            const double rank = ncc + (same_name ? 0.02 : 0.0);
+            if (rank > best_rank) {
+                best_rank = rank;
+                best = std::make_pair(cand.island_id, ncc);
+            }
+            continue;
+        }
+        // 仅有元数据无底图/缩略图时，允许同名且低 dHash 汉明距离 (<=8) 兜底复用。
+        if (same_name && ncc < 0.0) {
+            if (const auto ch = parse_dhash_hex64(cand.center_dhash); ch.has_value()) {
+                const int hd = hamming_distance64(query_dhash, *ch);
+                if (hd <= opts.dhash_max_hamming &&
+                    (!dhash_fallback.has_value() || hd < dhash_fallback->first)) {
+                    dhash_fallback = std::make_pair(hd, cand.island_id);
+                }
+            }
+        }
+    }
+
+    if (best.has_value()) {
+        return best;
+    }
+    if (has_distinct_name && same_name_entries.size() == 1 &&
+        same_name_entries[0].second >= opts.unique_same_name_thresh) {
+        return same_name_entries[0];
+    }
+    if (dhash_fallback.has_value()) {
+        return std::make_pair(dhash_fallback->second,
+                              1.0 - static_cast<double>(dhash_fallback->first) / 64.0);
+    }
+    return std::nullopt;
 }
 
 } // namespace petit::nav

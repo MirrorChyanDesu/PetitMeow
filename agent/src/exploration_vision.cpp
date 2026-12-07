@@ -49,6 +49,234 @@ Image scale_image_if_needed(const Image& src, double ui_scale, InterpMode mode) 
 
 // ---- 1. CookingDetector ----
 
+const char* cook_slot_rarity_to_string(CookSlotRarity rarity) {
+    switch (rarity) {
+    case CookSlotRarity::Normal: return "normal";
+    case CookSlotRarity::Blue: return "blue";
+    case CookSlotRarity::Purple: return "purple";
+    case CookSlotRarity::Gold: return "gold";
+    case CookSlotRarity::Unknown: break;
+    }
+    return "unknown";
+}
+
+Point CookingDetector::safe_continue_point(const CoordMapper& mapper) {
+    return mapper.map_point(kCookSafeContinueSpec);
+}
+
+IngredientSlotInspection CookingDetector::classify_slot_bg_pixels(
+    const std::vector<std::array<double, 3>>& bgr_pixels) {
+    IngredientSlotInspection out{};
+    if (bgr_pixels.empty()) return out;
+
+    auto dist3 = [](const std::array<double, 3>& a, const std::array<double, 3>& b) -> double {
+        const double d0 = a[0] - b[0];
+        const double d1 = a[1] - b[1];
+        const double d2 = a[2] - b[2];
+        return std::sqrt(d0 * d0 + d1 * d1 + d2 * d2);
+    };
+
+    int n_purple = 0;
+    int n_gold = 0;
+    int n_blue = 0;
+    int n_normal = 0;
+    for (const auto& px : bgr_pixels) {
+        const double b = px[0], g = px[1], r = px[2];
+        const double max_c = std::max({b, g, r});
+        const double min_c = std::min({b, g, r});
+
+        const bool is_purple =
+            (dist3(px, kSlotSwatchPurpleBgr) <= 24.0) ||
+            ((b - g) >= 16.0 && (r - g) >= 14.0 && max_c >= 100.0 && max_c <= 215.0);
+        const bool is_gold =
+            (dist3(px, kSlotSwatchGoldBgr) <= 28.0) ||
+            ((r - b) >= 90.0 && (g - b) >= 65.0 && r >= 155.0 && g >= 120.0 && b <= 115.0);
+        const bool is_blue =
+            !is_purple && !is_gold &&
+            ((dist3(px, kSlotSwatchBlueBgr) <= 24.0) ||
+             ((b - r) >= 35.0 && (g - r) >= 30.0 && std::abs(b - g) <= 22.0 && b >= 145.0 && b <= 220.0));
+        const bool is_normal =
+            !is_purple && !is_gold && !is_blue &&
+            ((dist3(px, kSlotSwatchNormalBgr) <= 22.0) ||
+             ((max_c - min_c) <= 18.0 && max_c >= 172.0 && max_c <= 228.0));
+
+        if (is_purple) ++n_purple;
+        if (is_gold) ++n_gold;
+        if (is_blue) ++n_blue;
+        if (is_normal) ++n_normal;
+    }
+
+    const double inv = 1.0 / static_cast<double>(bgr_pixels.size());
+    out.purple_ratio = static_cast<double>(n_purple) * inv;
+    out.gold_ratio = static_cast<double>(n_gold) * inv;
+    out.blue_ratio = static_cast<double>(n_blue) * inv;
+    out.normal_ratio = static_cast<double>(n_normal) * inv;
+
+    if (out.purple_ratio >= kSlotRareBlockRatio) {
+        out.rarity = CookSlotRarity::Purple;
+    } else if (out.gold_ratio >= kSlotRareBlockRatio) {
+        out.rarity = CookSlotRarity::Gold;
+    } else if (out.blue_ratio >= kSlotNormalMinRatio &&
+               out.purple_ratio < kSlotRareContaminationMax &&
+               out.gold_ratio < kSlotRareContaminationMax) {
+        out.rarity = CookSlotRarity::Blue;
+    } else if (out.normal_ratio >= kSlotNormalMinRatio &&
+               out.purple_ratio < kSlotRareContaminationMax &&
+               out.gold_ratio < kSlotRareContaminationMax) {
+        out.rarity = CookSlotRarity::Normal;
+    } else {
+        out.rarity = CookSlotRarity::Unknown;
+    }
+    return out;
+}
+
+CookSlotSafetyReport CookingDetector::inspect_ingredient_slots(const ImageView& frame_bgr,
+                                                               const CoordMapper& mapper) {
+    CookSlotSafetyReport rep{};
+    if (frame_bgr.empty() || frame_bgr.channels() < 3) {
+        rep.blocked_reason = "no_slots";
+        return rep;
+    }
+
+    const double s = std::max(0.25, mapper.scale());
+    const int rad = std::max(8, static_cast<int>(std::lround(36.0 * s)));
+    const int nms_dy = std::max(12, static_cast<int>(std::lround(70.0 * s)));
+    constexpr double kRimMinRatio = 0.62;
+    constexpr double kRimMinContrast = 24.0;
+    constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
+
+    // 预计算左弧环形采样偏置（避开右上交换标与右下角数量徽章）。
+    std::vector<std::pair<int, int>> rim_offs;
+    std::vector<std::pair<int, int>> bg_offs;
+    const double r_rim_lo = 32.0 * s, r_rim_hi = 35.0 * s;
+    const double r_bg_lo = 24.0 * s, r_bg_hi = 29.0 * s;
+    for (int dy = -rad; dy <= rad; ++dy) {
+        for (int dx = -rad; dx <= rad; ++dx) {
+            const double ang = std::atan2(static_cast<double>(dy), static_cast<double>(dx)) * kRadToDeg;
+            if (ang < 100.0 && ang > -90.0) continue;
+            const double d = std::hypot(static_cast<double>(dx), static_cast<double>(dy));
+            if (d >= r_rim_lo && d <= r_rim_hi) rim_offs.emplace_back(dx, dy);
+            if (d >= r_bg_lo && d <= r_bg_hi) bg_offs.emplace_back(dx, dy);
+        }
+    }
+    if (rim_offs.empty() || bg_offs.empty()) {
+        rep.blocked_reason = "no_slots";
+        return rep;
+    }
+
+    struct SlotCand { double score; int cx; int cy; };
+    std::vector<SlotCand> cands;
+    const int probe_dx = std::max(4, static_cast<int>(std::lround(34.0 * s)));
+    constexpr std::array<double, 3> kRightDx720 = {-74.0, -76.0, -72.0}; // 1280 宽对应 1206/1204/1208
+
+    for (int y720 = 170; y720 <= 560; y720 += 2) {
+        double best_sc = 0.0;
+        int best_cx = 0;
+        int best_cy = 0;
+        for (double rdx : kRightDx720) {
+            const Point c = mapper.map_point({Anchor::TopRight, rdx, static_cast<double>(y720)});
+            if (c.x - rad < 0 || c.x + rad >= frame_bgr.width() ||
+                c.y - rad < 0 || c.y + rad >= frame_bgr.height()) {
+                continue;
+            }
+            const std::uint8_t* p0 = frame_bgr.ptr(c.x - probe_dx, c.y);
+            if (!(p0[0] > 195 && p0[1] > 215 && p0[2] > 220)) continue;
+
+            int rim_ok = 0;
+            double rim_mean[3] = {0.0, 0.0, 0.0};
+            for (const auto& [ox, oy] : rim_offs) {
+                const std::uint8_t* p = frame_bgr.ptr(c.x + ox, c.y + oy);
+                if (p[0] > 200 && p[1] > 220 && p[2] > 225) ++rim_ok;
+                rim_mean[0] += p[0];
+                rim_mean[1] += p[1];
+                rim_mean[2] += p[2];
+            }
+            const double rim_ratio = static_cast<double>(rim_ok) / static_cast<double>(rim_offs.size());
+            if (rim_ratio < kRimMinRatio) continue;
+
+            double bg_mean[3] = {0.0, 0.0, 0.0};
+            for (const auto& [ox, oy] : bg_offs) {
+                const std::uint8_t* p = frame_bgr.ptr(c.x + ox, c.y + oy);
+                bg_mean[0] += p[0];
+                bg_mean[1] += p[1];
+                bg_mean[2] += p[2];
+            }
+            const double inv_rim = 1.0 / static_cast<double>(rim_offs.size());
+            const double inv_bg = 1.0 / static_cast<double>(bg_offs.size());
+            const double d0 = rim_mean[0] * inv_rim - bg_mean[0] * inv_bg;
+            const double d1 = rim_mean[1] * inv_rim - bg_mean[1] * inv_bg;
+            const double d2 = rim_mean[2] * inv_rim - bg_mean[2] * inv_bg;
+            if (std::sqrt(d0 * d0 + d1 * d1 + d2 * d2) < kRimMinContrast) continue;
+
+            if (rim_ratio > best_sc) {
+                best_sc = rim_ratio;
+                best_cx = c.x;
+                best_cy = c.y;
+            }
+        }
+        if (best_sc >= kRimMinRatio) {
+            cands.push_back({best_sc, best_cx, best_cy});
+        }
+    }
+
+    std::sort(cands.begin(), cands.end(), [](const SlotCand& a, const SlotCand& b) {
+        return a.score > b.score;
+    });
+    std::vector<SlotCand> picked;
+    for (const auto& c : cands) {
+        bool clash = false;
+        for (const auto& p : picked) {
+            if (std::abs(c.cy - p.cy) < nms_dy) {
+                clash = true;
+                break;
+            }
+        }
+        if (!clash) picked.push_back(c);
+    }
+    std::sort(picked.begin(), picked.end(), [](const SlotCand& a, const SlotCand& b) {
+        return a.cy < b.cy;
+    });
+
+    std::vector<std::array<double, 3>> bg_px;
+    bg_px.reserve(bg_offs.size());
+    for (const auto& c : picked) {
+        bg_px.clear();
+        for (const auto& [ox, oy] : bg_offs) {
+            const std::uint8_t* p = frame_bgr.ptr(c.cx + ox, c.cy + oy);
+            bg_px.push_back({static_cast<double>(p[0]), static_cast<double>(p[1]), static_cast<double>(p[2])});
+        }
+        IngredientSlotInspection ins = classify_slot_bg_pixels(bg_px);
+        ins.center = {c.cx, c.cy};
+        ins.rim_score = c.score;
+        rep.slots.push_back(ins);
+    }
+
+    if (rep.slots.empty()) {
+        rep.blocked_reason = "no_slots";
+        return rep;
+    }
+    for (const auto& sl : rep.slots) {
+        if (sl.rarity == CookSlotRarity::Gold) {
+            rep.blocked_reason = "gold_slot";
+            return rep;
+        }
+    }
+    for (const auto& sl : rep.slots) {
+        if (sl.rarity == CookSlotRarity::Purple) {
+            rep.blocked_reason = "purple_slot";
+            return rep;
+        }
+    }
+    for (const auto& sl : rep.slots) {
+        if (sl.rarity != CookSlotRarity::Normal && sl.rarity != CookSlotRarity::Blue) {
+            rep.blocked_reason = "unknown_slot";
+            return rep;
+        }
+    }
+    rep.safe_to_cook = true;
+    return rep;
+}
+
 void CookingDetector::set_skip_icon(const Image& bgra_or_bgr) {
     skip_gray_ = {};
     skip_alpha_ = {};
@@ -165,7 +393,7 @@ std::optional<CookHit> CookingDetector::detect_reward(const ImageView& frame, co
             const MatchResult mr = match_template_best(cg.view(), tpl.view(), MatchMethod::CCoeffNormed);
             if (mr.valid && mr.score >= kRewardContinueCcThreshold) {
                 const Rect box{roi.x + mr.location.x, roi.y + mr.location.y, tpl.width(), tpl.height()};
-                return CookHit{CookStage::RewardContinue, box.center(), box, mr.score, 0.0};
+                return CookHit{CookStage::RewardContinue, safe_continue_point(mapper), box, mr.score, 0.0};
             }
         }
     }
@@ -226,7 +454,7 @@ std::optional<CookHit> CookingDetector::detect_reward(const ImageView& frame, co
                 }
                 const double ratio = static_cast<double>(gold) / std::max(1, hsv.width() * hsv.height());
                 if (ratio >= kRewardTitleGoldMinRatio) {
-                    return CookHit{CookStage::RewardTitle, mapper.point("reward_dismiss"), box, score, ratio};
+                    return CookHit{CookStage::RewardTitle, safe_continue_point(mapper), box, score, ratio};
                 }
             }
         }
@@ -250,7 +478,7 @@ std::optional<CookHit> CookingDetector::detect_showcase(const ImageView& frame, 
     if (st < kShowcaseLeavesMinStd) return std::nullopt;
 
     const Rect abs_box{roi.x + mr.location.x, roi.y + mr.location.y, tpl.width(), tpl.height()};
-    return CookHit{CookStage::ShowcaseLeaves, abs_box.center(), abs_box, mr.score, st};
+    return CookHit{CookStage::ShowcaseLeaves, safe_continue_point(mapper), abs_box, mr.score, st};
 }
 
 std::optional<CookHit> CookingDetector::detect(const ImageView& frame, const CoordMapper& mapper, bool armed) const {

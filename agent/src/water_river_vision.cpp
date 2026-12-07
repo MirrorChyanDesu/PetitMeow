@@ -347,6 +347,103 @@ OceanSide detect_ocean_side(const ImageView& mask_small) {
     return (lr >= rr) ? OceanSide::Left : OceanSide::Right;
 }
 
+namespace {
+
+// 提取单行内属于当前巡逻海侧 (ocean_side) 的陆海交界点（归一化到 1280 宽基准）：
+// 先合并 < bridge_px 的碎浪空隙得到连续海面区段，再以画面中心列 center_x 为参考，
+// 屏蔽半岛/岬角对岸绕过来的海面防止镜头抖动，同时保留 90° 内凹深水墙的转向信号。
+std::optional<double> row_shoreline_edge_720(const std::uint8_t* row, int w, OceanSide ocean_side) {
+    if (row == nullptr || w <= 0 || ocean_side == OceanSide::None) {
+        return std::nullopt;
+    }
+    const double scale = static_cast<double>(w) / 1280.0;
+    const int bridge_px = std::max(1, static_cast<int>(std::lround(48.0 * scale)));
+    const int min_run_px = std::max(1, static_cast<int>(std::lround(25.0 * scale)));
+    const int sep_px = std::max(1, static_cast<int>(std::lround(100.0 * scale)));
+    const int edge_margin = std::max(1, static_cast<int>(std::lround(120.0 * scale)));
+    const int center_x = w / 2;
+
+    std::vector<int> xs;
+    xs.reserve(static_cast<std::size_t>(w));
+    for (int x = 0; x < w; ++x) {
+        if (row[x] != 0) {
+            xs.push_back(x);
+        }
+    }
+    if (static_cast<int>(xs.size()) < min_run_px) {
+        return std::nullopt;
+    }
+
+    std::vector<std::pair<int, int>> runs;
+    int r0 = xs.front();
+    int prev = xs.front();
+    for (std::size_t i = 1; i < xs.size(); ++i) {
+        if (xs[i] - prev >= bridge_px) {
+            if ((prev - r0 + 1) >= min_run_px) {
+                runs.emplace_back(r0, prev);
+            }
+            r0 = xs[i];
+        }
+        prev = xs[i];
+    }
+    if ((prev - r0 + 1) >= min_run_px) {
+        runs.emplace_back(r0, prev);
+    }
+    if (runs.empty()) {
+        return std::nullopt;
+    }
+
+    const double to_720 = 1280.0 / static_cast<double>(w);
+    if (ocean_side == OceanSide::Right) {
+        for (std::size_t idx = 0; idx < runs.size(); ++idx) {
+            const auto [a, b] = runs[idx];
+            if (a <= center_x && center_x <= b) {
+                if (idx + 1 < runs.size() && (runs[idx + 1].first - b) >= sep_px && a <= edge_margin) {
+                    return static_cast<double>(runs[idx + 1].first) * to_720;
+                }
+                return static_cast<double>(a) * to_720;
+            }
+        }
+        for (const auto& [a, b] : runs) {
+            (void)b;
+            if (a > center_x) {
+                return static_cast<double>(a) * to_720;
+            }
+        }
+        return std::nullopt;
+    }
+
+    for (std::size_t idx = 0; idx < runs.size(); ++idx) {
+        const auto [a, b] = runs[idx];
+        if (a <= center_x && center_x <= b) {
+            if (idx > 0 && (a - runs[idx - 1].second) >= sep_px && b >= (w - edge_margin)) {
+                return static_cast<double>(runs[idx - 1].second) * to_720;
+            }
+            return static_cast<double>(b) * to_720;
+        }
+    }
+    for (auto it = runs.rbegin(); it != runs.rend(); ++it) {
+        if (it->second < center_x) {
+            return static_cast<double>(it->second) * to_720;
+        }
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+double ahead_horizon_ocean_ratio(const ImageView& mask_small) {
+    if (mask_small.empty() || mask_small.channels() != 1) return 0.0;
+    const int w = mask_small.width();
+    const int h = mask_small.height();
+    const int y1 = static_cast<int>(std::lround(h * 0.30));
+    const int x0 = static_cast<int>(std::lround(w * 0.12));
+    const int x1 = static_cast<int>(std::lround(w * 0.88));
+    if (y1 <= 0 || x1 <= x0) return 0.0;
+    const Rect r{x0, 0, x1 - x0, y1};
+    return static_cast<double>(count_nonzero(mask_small, r)) / static_cast<double>(std::max(1, r.area()));
+}
+
 CoastlineAnalysis analyze_coastline(const ImageView& mask_small,
                                     OceanSide active_side,
                                     double desired_offset_px_720) {
@@ -357,37 +454,24 @@ CoastlineAnalysis analyze_coastline(const ImageView& mask_small,
     out.side = (active_side == OceanSide::None) ? detect_ocean_side(mask_small) : active_side;
     out.ocean_ratio = static_cast<double>(count_nonzero(mask_small)) / std::max(1, w * h);
 
-    // 正前方走廊 (540..740, 230..410) 与脚下 (560..720, 390..510) 水占比。
+    // 正前方脚前走廊 (540..740, 230..410)、前方海面 (480..800, 110..260)、脚下 (560..720, 390..510) 与顶部远海带。
     const Rect ahead_r{w * 540 / 1280, h * 230 / 720, std::max(1, w * 200 / 1280), std::max(1, h * 180 / 720)};
+    const Rect front_r{w * 480 / 1280, h * 110 / 720, std::max(1, w * 320 / 1280), std::max(1, h * 150 / 720)};
     const Rect feet_r{w * 560 / 1280, h * 390 / 720, std::max(1, w * 160 / 1280), std::max(1, h * 120 / 720)};
     out.ahead_water_ratio = static_cast<double>(count_nonzero(mask_small, ahead_r)) / ahead_r.area();
+    out.ahead_corridor_water_ratio = out.ahead_water_ratio;
+    out.front_ocean_ratio = static_cast<double>(count_nonzero(mask_small, front_r)) / front_r.area();
     out.feet_water_ratio = static_cast<double>(count_nonzero(mask_small, feet_r)) / feet_r.area();
+    out.horizon_ocean_ratio = ahead_horizon_ocean_ratio(mask_small);
     if (out.side == OceanSide::None) return out;
 
     std::vector<double> ahead_xs, side_xs;
     for (int y720 = 140; y720 <= 500; y720 += 10) {
         const int y = std::clamp(y720 * h / 720, 0, h - 1);
-        const std::uint8_t* r = mask_small.row(y);
-        int edge_x = -1;
-        if (out.side == OceanSide::Left) {
-            for (int x = w - 1; x >= 0; --x) {
-                if (r[x] != 0) {
-                    edge_x = x;
-                    break;
-                }
-            }
-        } else {
-            for (int x = 0; x < w; ++x) {
-                if (r[x] != 0) {
-                    edge_x = x;
-                    break;
-                }
-            }
-        }
-        if (edge_x < 0) continue;
-        const double x720 = static_cast<double>(edge_x) * (1280.0 / w);
-        if (y720 <= 330) ahead_xs.push_back(x720);
-        if (y720 >= 360) side_xs.push_back(x720);
+        const auto edge_x720 = row_shoreline_edge_720(mask_small.row(y), w, out.side);
+        if (!edge_x720.has_value()) continue;
+        if (y720 <= 330) ahead_xs.push_back(*edge_x720);
+        if (y720 >= 360) side_xs.push_back(*edge_x720);
     }
 
     if (ahead_xs.size() >= 3) {
@@ -400,6 +484,7 @@ CoastlineAnalysis analyze_coastline(const ImageView& mask_small,
     const double sign = (out.side == OceanSide::Left) ? 1.0 : -1.0;
     const double target_edge = 640.0 - sign * desired_offset_px_720;
     if (out.ahead_edge_x_720.has_value() && out.side_edge_x_720.has_value()) {
+        out.inward_bend_px = (*out.ahead_edge_x_720 - *out.side_edge_x_720) * sign;
         out.steer_err_x_720 = (0.72 * *out.ahead_edge_x_720 + 0.28 * *out.side_edge_x_720) - target_edge;
     } else if (out.ahead_edge_x_720.has_value()) {
         out.steer_err_x_720 = *out.ahead_edge_x_720 - target_edge;

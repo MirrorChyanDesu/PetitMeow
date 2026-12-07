@@ -12,34 +12,16 @@
 
 namespace petit {
 
-namespace detail {
-
-bool two_frame_competitor_check(TaskContext& ctx,
-                                const ImageView& frame1,
-                                const ImageView& canal_small,
-                                double interval_s,
-                                std::optional<Point> self_bobber) {
-    const auto h1 = detect_bazaar_competitor(frame1, canal_small, self_bobber);
-    if (!h1.detected) return false;
-    ctx.clock->sleep_s(interval_s);
-    auto c2 = ctx.frames->capture();
-    if (!c2.ok()) return false;
-    const auto h2 = detect_bazaar_competitor(c2.value.view(), canal_small, self_bobber);
-    if (!h2.detected || h2.is_bobber != h1.is_bobber) return false;
-    const double s = std::max(0.25, ctx.mapper->scale());
-    return std::hypot(h2.center.x - h1.center.x, h2.center.y - h1.center.y) <= 120.0 * s;
-}
-
-AimCastResult aim_and_cast_reticle(TaskContext& ctx,
-                                   Point target_xy,
-                                   double fallback_hold_s,
-                                   double timeout_s,
-                                   bool strict_hit,
-                                   bool cancel_down,
-                                   OceanSide coast_side,
-                                   bool guard_competitor,
-                                   const ImageView& canal_mask_small) {
-    AimCastResult res{};
+AimCastOutcome aim_and_cast_reticle_guarded(TaskContext& ctx,
+                                            Point target_xy,
+                                            double fallback_hold_s,
+                                            double timeout_s,
+                                            bool strict_hit,
+                                            bool cancel_down,
+                                            OceanSide coast_side,
+                                            bool guard_competitor,
+                                            const ImageView& canal_mask_small) {
+    AimCastOutcome res{};
     if (!ctx.frames || !ctx.touch || !ctx.clock || !ctx.mapper) return res;
 
     (void)cancel_down;
@@ -50,12 +32,29 @@ AimCastResult aim_and_cast_reticle(TaskContext& ctx,
     const int frame_w = std::max(1, ctx.mapper->frame_width());
     const int frame_h = std::max(1, ctx.mapper->frame_height());
 
+    auto check_stamina_toast = [&](const ImageView& fv, bool allow_ocr) -> bool {
+        if (ctx.food != nullptr && ctx.food->inspect(fv, *ctx.mapper).low_stamina_toast) {
+            return true;
+        }
+        if (allow_ocr && ctx.ocr != nullptr) {
+            std::vector<std::string> texts;
+            for (const auto& h : detail::ocr_roi(ctx, fv, ctx.mapper->roi("center_toast"))) {
+                texts.push_back(h.text);
+            }
+            if (is_no_stamina_texts(texts)) {
+                return true;
+            }
+        }
+        return false;
+    };
+
     // 无浮标模板时退回稳定蓄力直抛；单指浮标摇杆仅占 contact 0，原生与无障碍模式均可闭环瞄准。
     if (!ctx.vision || !ctx.vision->bobber.has_templates()) {
         (void)ctx.touch->down(0, cast_pt.x, cast_pt.y);
         ctx.clock->sleep_s(std::clamp(fallback_hold_s, 0.12, 1.2));
         (void)ctx.touch->up(0);
         res.cast_released = true;
+        res.status = AimCastStatus::Released;
         return res;
     }
 
@@ -70,6 +69,7 @@ AimCastResult aim_and_cast_reticle(TaskContext& ctx,
     ctx.clock->sleep_s(std::clamp(fallback_hold_s, 0.18, 0.25));
 
     const double started = ctx.clock->now_s();
+    double last_stamina_ocr_t = started - 1.0;
     double gain_x = kInitialStickGain;
     double gain_y = kInitialStickGain;
     double stick_x = 0.0; // 相对 cast_pt 的 720p 归一化偏移
@@ -115,13 +115,29 @@ AimCastResult aim_and_cast_reticle(TaskContext& ctx,
         auto cap = ctx.frames->capture();
         if (!cap.ok()) { capture_aborted = true; break; }
         const ImageView fv = cap.value.view();
+        const double now = ctx.clock->now_s();
 
         const BobberHit bh = ctx.vision->bobber.detect(fv, *ctx.mapper, prev_bobber);
+        const bool allow_ocr = (bh.state == BobberState::None) || ((now - last_stamina_ocr_t) >= 0.35);
+        if (allow_ocr) {
+            last_stamina_ocr_t = now;
+        }
+        if (check_stamina_toast(fv, allow_ocr)) {
+            res.stamina_exhausted = true;
+            res.status = AimCastStatus::StaminaExhausted;
+            res.last_frame = cap.value.clone();
+            (void)ctx.touch->up(0);
+            res.cancelled = true;
+            res.cast_released = false;
+            return res;
+        }
+
         if (guard_competitor && !canal_mask_small.empty()) {
             const std::optional<Point> self_pt =
                 (bh.state != BobberState::None) ? std::optional<Point>(bh.center) : std::nullopt;
-            if (two_frame_competitor_check(ctx, fv, canal_mask_small, 0.09, self_pt)) {
+            if (detail::two_frame_competitor_check(ctx, fv, canal_mask_small, 0.09, self_pt)) {
                 res.competitor_aborted = true;
+                res.status = AimCastStatus::CompetitorAborted;
                 cancel_cast();
                 return res;
             }
@@ -131,7 +147,9 @@ AimCastResult aim_and_cast_reticle(TaskContext& ctx,
             (void)ctx.touch->up(0);
             res.cast_released = true;
             res.hit_fish = true;
+            res.status = AimCastStatus::HitCast;
             res.final_bobber = bh.center;
+            res.last_frame = std::move(cap.value);
             return res;
         }
         if (bh.state == BobberState::None) {
@@ -214,17 +232,116 @@ AimCastResult aim_and_cast_reticle(TaskContext& ctx,
         ctx.clock->sleep_s(0.05);
     }
 
-    if (ctx.should_stop() || capture_aborted) {
+    if (ctx.should_stop()) {
         (void)ctx.touch->up(0);
         res.cancelled = true;
         res.cast_released = false;
+        res.status = AimCastStatus::Stopped;
+    } else if (capture_aborted) {
+        (void)ctx.touch->up(0);
+        res.cancelled = true;
+        res.cast_released = false;
+        res.status = AimCastStatus::CaptureFailed;
     } else if (strict_hit) {
         cancel_cast();
+        res.status = res.clamped ? AimCastStatus::Clamped : AimCastStatus::Cancelled;
     } else {
         (void)ctx.touch->up(0);
         res.cast_released = true;
+        res.status = AimCastStatus::Released;
     }
     return res;
+}
+
+std::optional<ReacquiredFish> reacquire_nearby_fish(
+    TaskContext& ctx,
+    const FishShadow& original_target,
+    const std::function<std::vector<FishShadow>(const ImageView&)>& detect_fn,
+    const Image* first_frame,
+    double search_radius_px_720,
+    int max_frames,
+    double interval_s) {
+    if (!ctx.frames || !ctx.clock || !ctx.mapper || !detect_fn) {
+        return std::nullopt;
+    }
+    const double s = std::max(0.25, ctx.mapper->scale());
+    const int attempts = std::max(1, max_frames);
+
+    for (int attempt = 0; attempt < attempts; ++attempt) {
+        if (attempt > 0 && interval_s > 0.0) {
+            ctx.clock->sleep_s(interval_s);
+        }
+        if (ctx.should_stop()) {
+            return std::nullopt;
+        }
+        Image frame;
+        if (attempt == 0 && first_frame != nullptr && !first_frame->empty()) {
+            frame = first_frame->clone();
+        } else {
+            auto cap = ctx.frames->capture();
+            if (!cap.ok()) return std::nullopt;
+            frame = std::move(cap.value);
+        }
+
+        const auto cands = detect_fn(frame.view());
+        const FishShadow* best = nullptr;
+        double best_dist = search_radius_px_720 + 1.0;
+        for (const auto& f : cands) {
+            if (f.is_gold != original_target.is_gold) {
+                continue;
+            }
+            const double d_720 = std::hypot(static_cast<double>(f.cx - original_target.cx),
+                                            static_cast<double>(f.cy - original_target.cy)) / s;
+            if (d_720 <= search_radius_px_720 && d_720 < best_dist) {
+                best_dist = d_720;
+                best = &f;
+            }
+        }
+        if (best != nullptr) {
+            return ReacquiredFish{*best, std::move(frame)};
+        }
+    }
+    return std::nullopt;
+}
+
+namespace detail {
+
+bool two_frame_competitor_check(TaskContext& ctx,
+                                const ImageView& frame1,
+                                const ImageView& canal_small,
+                                double interval_s,
+                                std::optional<Point> self_bobber) {
+    const auto h1 = detect_bazaar_competitor(frame1, canal_small, self_bobber);
+    if (!h1.detected) return false;
+    ctx.clock->sleep_s(interval_s);
+    auto c2 = ctx.frames->capture();
+    if (!c2.ok()) return false;
+    const auto h2 = detect_bazaar_competitor(c2.value.view(), canal_small, self_bobber);
+    if (!h2.detected || h2.is_bobber != h1.is_bobber) return false;
+    const double s = std::max(0.25, ctx.mapper->scale());
+    return std::hypot(h2.center.x - h1.center.x, h2.center.y - h1.center.y) <= 120.0 * s;
+}
+
+AimCastResult aim_and_cast_reticle(TaskContext& ctx,
+                                   Point target_xy,
+                                   double fallback_hold_s,
+                                   double timeout_s,
+                                   bool strict_hit,
+                                   bool cancel_down,
+                                   OceanSide coast_side,
+                                   bool guard_competitor,
+                                   const ImageView& canal_mask_small) {
+    const AimCastOutcome o = aim_and_cast_reticle_guarded(
+        ctx, target_xy, fallback_hold_s, timeout_s, strict_hit, cancel_down,
+        coast_side, guard_competitor, canal_mask_small);
+    AimCastResult r{};
+    r.cast_released = o.cast_released;
+    r.hit_fish = o.hit_fish;
+    r.clamped = o.clamped;
+    r.cancelled = o.cancelled;
+    r.competitor_aborted = o.competitor_aborted;
+    r.final_bobber = o.final_bobber;
+    return r;
 }
 
 } // namespace detail
@@ -261,6 +378,7 @@ FixedFishingResult run_auto_reel(TaskContext& ctx, const AutoReelConfig& cfg) {
     const double start_t = ctx.clock->now_s();
     double last_activity = start_t;
     double last_hb = start_t;
+    int radiant_catches = 0;
     const Point cont_pt = ctx.mapper->point("dialogue_continue");
     detail::emit_info(ctx, "开始自动提竿收线监听（目标=" +
                                (cfg.max_catches > 0 ? (std::to_string(cfg.max_catches) + " 条") : std::string("持续")) +
@@ -295,38 +413,7 @@ FixedFishingResult run_auto_reel(TaskContext& ctx, const AutoReelConfig& cfg) {
             break;
         }
         const ImageView fv = cap.value.view();
-        if (cfg.auto_eat && ctx.food) {
-            const auto fst = ctx.food->inspect(fv, *ctx.mapper);
-            if (fst.hunger_zero || fst.low_stamina_toast) {
-                const auto er = run_auto_eat(ctx, AutoEatConfig{}, false);
-                res.eat_attempts += er.attempts;
-                if (er.outcome == EatOutcome::Stopped) {
-                    res.reason = FishingStopReason::Stopped;
-                    res.message = er.message;
-                    break;
-                }
-                if (er.outcome == EatOutcome::ThermalPaused) {
-                    res.reason = FishingStopReason::ThermalPaused;
-                    res.message = er.message;
-                    break;
-                }
-                if (er.outcome == EatOutcome::NoFoodConfigured) {
-                    res.reason = FishingStopReason::OutOfStaminaNoFood;
-                    res.message = er.message;
-                    break;
-                }
-                if (er.outcome == EatOutcome::CircuitBroken) {
-                    res.reason = FishingStopReason::EatCircuitBroken;
-                    res.message = er.message;
-                    break;
-                }
-                if (er.outcome == EatOutcome::CaptureFailed) {
-                    res.reason = FishingStopReason::CaptureFailed;
-                    res.message = er.message;
-                    break;
-                }
-            }
-        }
+        // 咬钩检测优先于补食，避免鱼已上钩时强行点食物槽既吞食又错过提竿。
         if (ctx.bite->detect(fv, *ctx.mapper).has_value()) {
             last_activity = ctx.clock->now_s();
             last_hb = last_activity;
@@ -341,6 +428,7 @@ FixedFishingResult run_auto_reel(TaskContext& ctx, const AutoReelConfig& cfg) {
             if (rr.outcome == ReelOutcome::Caught || rr.outcome == ReelOutcome::NewCatch) {
                 ++res.total_catches;
                 std::optional<std::string> fish_name;
+                bool caught_radiant = false;
                 if (rr.outcome == ReelOutcome::NewCatch) {
                     ++res.new_catches;
                     if (cfg.ocr_catch_name && !rr.dialogue_frame.empty()) {
@@ -348,7 +436,9 @@ FixedFishingResult run_auto_reel(TaskContext& ctx, const AutoReelConfig& cfg) {
                         for (const auto& h : detail::ocr_roi(ctx, rr.dialogue_frame.view(), ctx.mapper->roi("dialogue_text"))) {
                             texts.push_back(h.text);
                         }
-                        fish_name = extract_catch_name(texts, /*dialogue_only=*/true);
+                        const auto info = extract_catch_info(texts, /*dialogue_only=*/true);
+                        fish_name = info.name;
+                        caught_radiant = caught_radiant || info.is_radiant;
                     }
                     for (int k = 0; k < 6 && !ctx.should_stop(); ++k) {
                         (void)ctx.touch->click(cont_pt.x, cont_pt.y);
@@ -363,11 +453,15 @@ FixedFishingResult run_auto_reel(TaskContext& ctx, const AutoReelConfig& cfg) {
                         for (const auto& h : detail::ocr_roi(ctx, cc.value.view(), ctx.mapper->roi("catch_toast"))) {
                             texts.push_back(h.text);
                         }
-                        fish_name = extract_catch_name(texts, /*dialogue_only=*/false);
+                        const auto info = extract_catch_info(texts, /*dialogue_only=*/false);
+                        fish_name = info.name;
+                        caught_radiant = caught_radiant || info.is_radiant;
                     }
                 }
                 if (fish_name.has_value()) res.harvest_counts[*fish_name] += 1;
+                if (caught_radiant) ++radiant_catches;
                 detail::emit_ok(ctx, "上鱼：" + fish_name.value_or("未知渔获") +
+                                         (caught_radiant ? "【焕彩】" : "") +
                                          (rr.outcome == ReelOutcome::NewCatch ? "（新图鉴！）" : "") +
                                          "｜累计 " + std::to_string(res.total_catches) + " 条（红线 " +
                                          std::to_string(res.red_events) + "）");
@@ -390,6 +484,41 @@ FixedFishingResult run_auto_reel(TaskContext& ctx, const AutoReelConfig& cfg) {
             ctx.clock->sleep_s(0.35);
             continue;
         }
+        if (cfg.auto_eat && ctx.food && is_pre_eat_hud_ready(ctx, fv, /*require_idle_hud=*/true)) {
+            const auto fst = ctx.food->inspect(fv, *ctx.mapper);
+            if (fst.hunger_zero || fst.low_stamina_toast) {
+                bool pre_blocked = false;
+                const auto er = run_safe_eat_guarded(ctx, AutoEatConfig{}, false, 2.6, 0.12, &pre_blocked);
+                res.eat_attempts += er.attempts;
+                if (!pre_blocked) {
+                    if (er.outcome == EatOutcome::Stopped) {
+                        res.reason = FishingStopReason::Stopped;
+                        res.message = er.message;
+                        break;
+                    }
+                    if (er.outcome == EatOutcome::ThermalPaused) {
+                        res.reason = FishingStopReason::ThermalPaused;
+                        res.message = er.message;
+                        break;
+                    }
+                    if (er.outcome == EatOutcome::NoFoodConfigured) {
+                        res.reason = FishingStopReason::OutOfStaminaNoFood;
+                        res.message = er.message;
+                        break;
+                    }
+                    if (er.outcome == EatOutcome::CircuitBroken) {
+                        res.reason = FishingStopReason::EatCircuitBroken;
+                        res.message = er.message;
+                        break;
+                    }
+                    if (er.outcome == EatOutcome::CaptureFailed) {
+                        res.reason = FishingStopReason::CaptureFailed;
+                        res.message = er.message;
+                        break;
+                    }
+                }
+            }
+        }
         const double poll_s = ctx.thermal ? ctx.thermal->frame_interval_s(ActivityPhase::WaitBite) : 0.06;
         ctx.clock->sleep_s(std::max(0.02, poll_s));
     }
@@ -402,6 +531,10 @@ FixedFishingResult run_auto_reel(TaskContext& ctx, const AutoReelConfig& cfg) {
     }
     ctx.touch->release_all();
     res.summary = format_harvest_summary(res.harvest_counts, res.total_catches);
+    if (radiant_catches > 0) {
+        if (!res.summary.empty()) res.summary += "｜";
+        res.summary += "【焕彩】×" + std::to_string(radiant_catches);
+    }
     return res;
 }
 
@@ -423,6 +556,23 @@ PatrolFishingConfig PatrolFishingConfig::from_json(std::string_view json_text, d
     if (const auto* v = obj.find("patrol_mode"); v && v->is_string() && !v->as_string().empty()) {
         cfg.patrol_mode = v->as_string();
     }
+    auto normalize_shore = [](std::string_view raw) -> std::string {
+        if (raw == "legacy_1d" || raw == "current" || raw == "no_sprint" ||
+            raw == "v0118" || raw == "v0117") {
+            return "legacy_1d";
+        }
+        return "contour_2d";
+    };
+    if (const auto* v = obj.find("shore_mode"); v && v->is_string() && !v->as_string().empty()) {
+        cfg.shore_mode = normalize_shore(v->as_string());
+    } else if (const auto* v2 = obj.find("contour_mode"); v2 && v2->is_string() && !v2->as_string().empty()) {
+        cfg.shore_mode = normalize_shore(v2->as_string());
+    } else if (const auto* v3 = obj.find("patrol_profile"); v3 && v3->is_string() && !v3->as_string().empty()) {
+        cfg.shore_mode = normalize_shore(v3->as_string());
+    }
+    if (const auto* v = obj.find("contour_offset_px"); v && v->is_number()) {
+        cfg.contour_offset_px_720 = std::clamp(v->as_double(55.0), 45.0, 220.0);
+    }
     if (const auto* v = obj.find("target_quality"); v && v->is_string() && !v->as_string().empty()) {
         cfg.target_quality = v->as_string();
     }
@@ -433,6 +583,7 @@ PatrolFishingConfig PatrolFishingConfig::from_json(std::string_view json_text, d
     if (const auto* v = obj.find("use_onnx"); v && v->is_bool()) cfg.use_onnx = v->as_bool();
     if (const auto* v = obj.find("use_cached_map"); v && v->is_bool()) cfg.use_cached_map = v->as_bool();
     if (const auto* v = obj.find("island_id"); v && v->is_string()) cfg.island_id = v->as_string();
+    if (const auto* v = obj.find("auto_nav_to_coast"); v && v->is_bool()) cfg.auto_nav_to_coast = v->as_bool();
     return cfg;
 }
 

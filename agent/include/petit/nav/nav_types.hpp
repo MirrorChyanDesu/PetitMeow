@@ -126,6 +126,8 @@ struct GridData {
     int height = 0;
     double tile_size_px = 32.0;
     std::vector<std::uint8_t> cells;
+    // 运行期软绕行附加代价（0 表示无额外代价，不写入 grid.bin 以保持 100% 磁盘兼容）。
+    std::vector<float> soft_cost;
 
     bool empty() const {
         return width <= 0 || height <= 0 ||
@@ -152,6 +154,16 @@ struct GridData {
         cells[static_cast<std::size_t>(gy) * static_cast<std::size_t>(width) +
               static_cast<std::size_t>(gx)] = static_cast<std::uint8_t>(kind);
     }
+
+    double soft_cost_at(int gx, int gy) const {
+        if (!in_bounds(gx, gy) ||
+            soft_cost.size() != static_cast<std::size_t>(width) * static_cast<std::size_t>(height)) {
+            return 0.0;
+        }
+        const float v = soft_cost[static_cast<std::size_t>(gy) * static_cast<std::size_t>(width) +
+                                  static_cast<std::size_t>(gx)];
+        return (std::isfinite(v) && v > 0.0f) ? static_cast<double>(v) : 0.0;
+    }
 };
 
 // pano_meta.json（字段与 Android Kotlin IslandMeta 1:1 对齐）。
@@ -166,6 +178,7 @@ struct IslandMeta {
     double origin_px_y = 0.0;
     int pano_w = 0;
     int pano_h = 0;
+    bool use_spherical_unwarp = false;
     Mat3 h_rect = Mat3::identity();
     std::int64_t updated_at = 0; // Unix epoch seconds
 
@@ -277,9 +290,12 @@ struct UserMapOverrides {
 struct CalibrationData {
     double v_walk = 3.2;              // tiles / s
     double v_sprint = 4.8;            // tiles / s
+    double v_slow_walk = 1.6;         // tiles / s（多速度平地标定慢走档）
     double deg_per_camera_px = 0.25;  // deg / 720p px
     double arrow_foot_offset_px = 18.0;
     double px_to_tile_vo = 0.015;     // 3D 主画面像素位移 -> tile 位移
+    bool yaw_calibrated = false;
+    bool speed_calibrated = false;
     std::string self_player_name;
 };
 
@@ -294,6 +310,10 @@ struct DailyProgress {
 struct MinimapStateSnapshot {
     std::string island_id;
     std::int64_t revision = 0;
+    int pano_w = 0;
+    int pano_h = 0;
+    std::int64_t pano_updated_at = 0; // 对齐 pano_meta.json updated_at，供 Android 端自动淘汰旧全景 Bitmap
+    std::string phase = "idle";       // "idle" | "ready" | "running" | "unreachable"
     double player_x = 0.0;
     double player_y = 0.0;
     double player_yaw_deg = 0.0;
@@ -353,6 +373,7 @@ struct Pose2D {
     double sigma_xy = 0.5;      // tile 单位不确定半径
     double sigma_yaw_deg = 10.0;
     double w_vo = 0.0;
+    bool yaw_known = true;
 };
 
 } // namespace petit::nav

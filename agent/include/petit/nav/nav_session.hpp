@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -33,6 +34,32 @@ struct TileCoord {
     bool operator==(const TileCoord& other) const = default;
 };
 
+// 全任务规范化导航画像（决定路点拓扑、岸线/河岸偏好与区域约束作用域）。
+enum class NavTaskProfile {
+    Woodcutting,
+    CoastalFishing,
+    RiverFishing,
+    BazaarFishing,
+    CoastalPickup,
+    BugCatch,
+    TongsCatch,
+    NpcChat,
+    AutoNavigate,
+    NavigateToCoast,
+};
+
+NavTaskProfile nav_profile_from_tag(std::string_view task_tag) noexcept;
+
+// 自动寻路至海边结果（与 @builder-nav-social 冻结共享契约）。
+struct CoastNavResult {
+    bool ok = true;
+    bool arrived = false;
+    bool used_cached_map = false;
+    bool used_uncached_map_fallback = false;
+    double elapsed_s = 0.0;
+    std::string message;
+};
+
 // ---- 共享导航基础工具（从 task_nav_actions.cpp 提升） ----
 
 std::int64_t current_epoch_sec();
@@ -54,8 +81,8 @@ void sleep_interruptible(TaskContext& ctx, double seconds);
 
 // 移动端大地图入口/关闭/最小缩放：严禁发送 Android keyevent 4；
 // 双指捏合仅在非 Accessibility 且 max_contacts >= 2 时执行。
-bool open_mobile_map(TaskContext& ctx);
-void close_mobile_map(TaskContext& ctx);
+bool open_mobile_map(TaskContext& ctx, double settle_s = 1.35);
+bool close_mobile_map(TaskContext& ctx, double settle_s = 0.45);
 bool ensure_min_map_zoom(TaskContext& ctx,
                          bool assume_min_zoom = false,
                          double manual_zoom_grace_s = 8.0,
@@ -66,15 +93,33 @@ std::string ocr_planet_name(TaskContext& ctx,
                             const ImageView& map_frame,
                             std::string_view fallback = "island");
 NameOcrCallback make_name_ocr_cb(TaskContext& ctx);
+FullOcrCallback make_full_ocr_cb(TaskContext& ctx);
 
 std::optional<std::pair<std::string, double>> locate_cached_island(
     const std::filesystem::path& pi_root,
     std::string_view preferred_id,
     std::string_view fingerprint_id,
     const ImageView& center_frame,
-    double match_ncc_thresh = 0.78);
+    double match_ncc_thresh = 0.78,
+    std::string_view planet_name = {});
 
-// 定向开 M 图闭环纠偏：中心帧优先 -> 0~2 次定向拖拽 -> 1 环螺旋兜底；
+// 将当前大地图视口帧检出的屏幕像素 PlayerArrowHit 统一球面反投影并配准到 pano_rect.png 全景画布坐标系；
+// 未启用球面展平且尺寸与全景一致（或无全景图）时零偏移直通兼容；落点须通过 is_projected_pt_in_valid_pano 校验。
+std::optional<PlayerArrowHit> project_map_hit_to_pano_px(
+    const ImageView& frame_bgr,
+    const PlayerArrowHit& screen_hit,
+    const ImageView& pano_bgr,
+    const IslandMeta& meta,
+    std::optional<Vec2d> predicted_pano_px = std::nullopt,
+    double* out_reg_ncc = nullptr);
+
+// 同态高通降采样粗配准（cur 相对 prev 的像素偏移 reg_dx/reg_dy），供增量更新在初始 phase_correlate 失败时二次配准。
+std::optional<Vec2d> estimate_coarse_highpass_shift(const ImageView& prev_pano_bgr,
+                                                    const ImageView& new_pano_bgr,
+                                                    double* out_ncc = nullptr);
+
+// 定向开 M 图闭环纠偏：中心帧优先 -> 四向离屏小箭头顺向追踪 -> 0~2 次定向拖拽 -> 钳位螺旋兜底；
+// 传入非空 pano_bgr 时自动将实际捕获视口帧中的屏幕坐标投影配准回全景画布坐标；
 // 只要成功打开大地图，退出前通过 RAII 守卫确保关闭地图浮层。
 std::optional<PlayerArrowHit> reprobe_player_on_map(TaskContext& ctx,
                                                     const IslandMeta& meta,
@@ -82,7 +127,8 @@ std::optional<PlayerArrowHit> reprobe_player_on_map(TaskContext& ctx,
                                                     const CalibrationData& calib,
                                                     bool assume_min_zoom = true,
                                                     double grace_s = 0.0,
-                                                    bool* out_map_opened = nullptr);
+                                                    bool* out_map_opened = nullptr,
+                                                    const ImageView& pano_bgr = {});
 
 // ---- 非 PII 不透明目标键与进程内线程安全会话锚点缓存 ----
 
@@ -123,22 +169,35 @@ public:
                     const NavSessionOptions& opt = {});
 
     bool active() const noexcept { return active_; }
+    NavTaskProfile profile() const noexcept { return profile_; }
     const std::string& island_id() const noexcept { return island_id_; }
+    const std::string& opaque_island_key() const noexcept { return opaque_island_key_; }
     const std::filesystem::path& island_dir() const noexcept { return island_dir_; }
     const std::string& task_tag() const noexcept { return task_tag_; }
     Pose2D pose() const noexcept { return pose_.pose(); }
+    PoseEstimator2D& pose_estimator_mut() noexcept { return pose_; }
+    StallDetector& stall_detector_mut() noexcept { return stall_; }
     const IslandMeta& meta() const noexcept { return meta_; }
     const CalibrationData& calibration() const noexcept { return calib_; }
+    CalibrationData& calibration_mut() noexcept { return calib_; }
     const WeightedTraversableGrid& grid() const noexcept { return grid_; }
+    WeightedTraversableGrid& grid_mut() noexcept { return grid_; }
     const UserMapOverrides& overrides() const noexcept { return overrides_; }
+    UserMapOverrides& overrides_mut() noexcept { return overrides_; }
+    std::int64_t override_revision() const noexcept { return override_rev_; }
     const std::vector<MapObject>& objects() const noexcept { return objects_; }
     int map_open_count() const noexcept { return map_open_count_; }
     int reprobe_count() const noexcept { return reprobe_count_; }
+    int frame_counter() const noexcept { return frame_counter_; }
+    double attach_ncc() const noexcept { return attach_ncc_; }
     int minimap_write_count() const noexcept;
     bool is_stalled() const noexcept { return stall_.is_stalled(); }
+    int count_active_zones_for(std::string_view task_tag = {}) const noexcept {
+        return count_active_zones(effective_task_tag(task_tag));
+    }
 
-    // 热重载 user_overrides.json；revision 递增时重载 grid.bin 基座并重新应用 cell_overrides。
-    void poll_overrides();
+    // 热重载 user_overrides.json；revision 递增时重载 grid.bin 基座并重新应用 cell_overrides；返回是否发生更新。
+    bool poll_overrides();
 
     // 更新 VO + PoseEstimator2D + StallDetector，轮询 overrides 并限频写入 minimap_state.json。
     Pose2D record_motion(const Image& prev_frame,
@@ -158,17 +217,29 @@ public:
 
     void notify_event_completed();
 
-    // 写出 MinimapStateSnapshot（默认 <= 12 Hz，force=true 立即写出）；target_id 仅输出不透明 tile 坐标。
+    // 同步当前任务总目标/已完成数与 TSP 规划序（供 publish_state 落盘给 Android 小地图与状态栏）。
+    void set_progress_counts(int targets_total,
+                             int targets_done,
+                             std::vector<std::string> tsp_order = {});
+
+    // 记录某跳跃格连续失败；累计 >= 2 次时调用 grid_.block_jump_cell_edges(gx, gy) 封锁 8 邻接边并返回 true。
+    bool record_jump_fail_at_cell(int gx, int gy);
+    void reset_jump_fail_at_cell(int gx, int gy);
+
+    // 写出 MinimapStateSnapshot（默认 <= 12 Hz，force=true 立即写出）；
+    // 写入 pano_w / pano_h / pano_updated_at / phase / targets_total / targets_done；绝不含 PII。
     void publish_state(std::string_view status,
                        std::optional<TileCoord> goal = std::nullopt,
                        const std::vector<TileCoord>& path = {},
-                       bool force = false);
+                       bool force = false,
+                       std::string_view custom_target_id = {},
+                       std::string_view phase_override = {});
 
     // 校验 (tx, ty) 处于可通行格内，且满足 task_tag 对应的 include_zones / exclude_zones（遵循 MapZone::matches_task 约定）。
     bool is_point_allowed(float tx, float ty, std::string_view task_tag = {}) const;
     bool has_zone_constraints(std::string_view task_tag = {}) const;
 
-    // 查找距 (tx, ty) 最近且允许通行的 Walkable 岸边格（4/8 邻域含 WaterDeep）。
+    // 查找距 (tx, ty) 最近且允许通行的 Walkable 岸边格（优先外海 WaterDeep，避免误选内陆小水潭）。
     std::optional<TileCoord> find_nearest_shore_tile(float tx,
                                                      float ty,
                                                      std::string_view task_tag = {}) const;
@@ -181,7 +252,10 @@ public:
     // 查找距 near 最近的建筑/地标可站立接近格（优先 objects.json，其次 grid.bin Building 格）。
     std::optional<TileCoord> find_nearest_building_approach_tile(TileCoord near) const;
 
-    // 在允许的平地 Walkable 格上生成蛇形安全巡逻路点（严格避开障碍与 exclude_zones）。
+    // 按 NavTaskProfile 生成巡逻路点：
+    // - CoastalFishing / CoastalPickup / TongsCatch：外海沿岸 Walkable 环带（避内陆塘与悬崖）；
+    // - RiverFishing：内陆河/窄河岸边环带（优先木桥落点）；
+    // - BugCatch / Woodcutting / 其他：平地蛇形安全巡逻网。
     std::vector<TileCoord> build_patrol_waypoints(std::string_view task_tag = {},
                                                   int stride_tiles = 6,
                                                   int max_points = 32) const;
@@ -199,6 +273,15 @@ public:
                          int max_steps,
                          std::string_view status);
 
+    // 三级自动寻路至海边：
+    // 1) 实拍直判（ocean_ratio >= 0.14 即到位；远海地平线 >= 0.08 守卫直走 <= 2.2s）；
+    // 2) 缓存岛图快路径（外海 flood-fill -> 最近可达平地岸格 -> A* + VO + 纠偏 + 2×跳败封边，见海早停）；
+    // 3) 无缓存 M 图 360° 外海方位兜底（开图 RAII 关图 -> 玩家定位 -> 外海方位角 -> 分段守卫行进+侧绕脱困）。
+    CoastNavResult navigate_to_coast(TaskContext& ctx,
+                                     VirtualJoystick& joy,
+                                     double timeout_s = 60.0,
+                                     bool allow_uncached_map_fallback = true);
+
 private:
     void reset_state();
     std::string_view effective_task_tag(std::string_view task_tag) const noexcept;
@@ -209,6 +292,7 @@ private:
                                                 bool mask_disallowed_zones) const;
 
     bool active_ = false;
+    NavTaskProfile profile_ = NavTaskProfile::AutoNavigate;
     std::string task_tag_;
     std::string island_id_;
     std::string opaque_island_key_;
@@ -216,6 +300,7 @@ private:
     NavSessionOptions options_{};
 
     IslandMeta meta_{};
+    Image pano_bgr_{};
     GridData base_grid_{};
     WeightedTraversableGrid grid_{};
     std::vector<MapObject> objects_{};
@@ -236,13 +321,24 @@ private:
     int reprobe_count_ = 0;
     int events_since_reprobe_ = 0;
     int events_total_ = 0;
+    int targets_total_ = 0;
+    int targets_done_override_ = -1;
+    std::vector<std::string> tsp_order_;
     int consecutive_jump_fails_ = 0;
+    std::map<std::pair<int, int>, int> jump_cell_fails_;
     int frame_counter_ = 0;
+    double attach_ncc_ = 1.0;
 
     std::string last_status_ = "idle";
     std::optional<TileCoord> last_goal_;
     std::vector<TileCoord> last_path_;
 };
+
+// 统一独立自动寻路至海边入口（内部自动挂载 NavSession 并安装 RAII idle 守卫，无缓存时平滑走 M 图 360° 兜底）。
+CoastNavResult navigate_to_coast_unified(TaskContext& ctx,
+                                         const NavSessionOptions& opt,
+                                         double timeout_s = 60.0,
+                                         bool allow_uncached_map_fallback = true);
 
 // ---- 巡逻/赶海任务共享导航辅助（去重 task_patrol.cpp 与 task_patrol_pickup.cpp） ----
 

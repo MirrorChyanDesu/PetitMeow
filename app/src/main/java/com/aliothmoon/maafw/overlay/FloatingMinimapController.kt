@@ -49,8 +49,10 @@ import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.aliothmoon.maafw.R
 import com.aliothmoon.maafw.domain.RemoteBackend
+import com.aliothmoon.maafw.map.DecodedPanorama
 import com.aliothmoon.maafw.map.EvaluatedTargets
 import com.aliothmoon.maafw.map.IslandGridData
+import com.aliothmoon.maafw.map.IslandMapBundle
 import com.aliothmoon.maafw.map.IslandMapCanvas
 import com.aliothmoon.maafw.map.IslandMapRepository
 import com.aliothmoon.maafw.map.IslandMeta
@@ -62,6 +64,10 @@ import com.aliothmoon.maafw.map.MapLayerVisibility
 import com.aliothmoon.maafw.map.MapObject
 import com.aliothmoon.maafw.map.MapZone
 import com.aliothmoon.maafw.map.MinimapStateSnapshot
+import com.aliothmoon.maafw.map.PanoCacheStamp
+import com.aliothmoon.maafw.map.PanoCacheTracker
+import com.aliothmoon.maafw.map.PanoReloadDecision
+import com.aliothmoon.maafw.map.PanoReloadReason
 import com.aliothmoon.maafw.map.UserMapOverrides
 import com.aliothmoon.maafw.map.rememberIslandMapViewportState
 import com.aliothmoon.maafw.runner.PetitAgentEnv
@@ -158,7 +164,12 @@ class FloatingMinimapController(
     val isShowing: StateFlow<Boolean> = _isShowing.asStateFlow()
 
     private val _state = MutableStateFlow(FloatingMinimapState())
+    private val panoCacheTracker = PanoCacheTracker(maxSidePx = FLOATING_PANO_MAX_SIDE_PX)
     private var pollJob: Job? = null
+    private var loadGeneration = 0L
+    private var watermarkReady = false
+    private var siblingWatermarkUpdatedAtMs = 0L
+    private var siblingWatermarkMtimeMs = Long.MIN_VALUE
 
     /**
      * 安全开启浮窗小地图。不满足虚拟屏隔离条件或缺少悬浮窗权限时立即关闭残留窗口并返回 `false`。
@@ -190,6 +201,11 @@ class FloatingMinimapController(
             return false
         }
 
+        loadGeneration++
+        panoCacheTracker.reset()
+        watermarkReady = false
+        siblingWatermarkUpdatedAtMs = 0L
+        siblingWatermarkMtimeMs = Long.MIN_VALUE
         _state.update {
             it.copy(
                 islandId = targetId,
@@ -224,6 +240,11 @@ class FloatingMinimapController(
     /** 关闭并卸载小地图相关浮窗（不影响 [OverlayController] 的其他标签）。 */
     fun dismiss() {
         stopPolling()
+        loadGeneration++
+        panoCacheTracker.reset()
+        watermarkReady = false
+        siblingWatermarkUpdatedAtMs = 0L
+        siblingWatermarkMtimeMs = Long.MIN_VALUE
         runCatching { FloatingX.controlOrNull(CHIP_TAG)?.cancel() }
         runCatching { FloatingX.controlOrNull(MINIMAP_TAG)?.cancel() }
         viewModelOwner.stop()
@@ -467,24 +488,45 @@ class FloatingMinimapController(
     }
 
     private fun loadIslandAsync(islandId: String) {
+        val capturedGen = ++loadGeneration
+        watermarkReady = false
         scope.launch {
             val loaded = withContext(Dispatchers.IO) {
                 val bundle = repository.loadIslandBundle(islandId)
-                val bitmap = if (bundle?.hasPanorama == true) {
-                    repository.decodePanoramaBitmap(islandId, maxSidePx = 1024)
+                val decoded = if (bundle?.hasPanorama == true) {
+                    repository.decodePanoramaWithBounds(islandId, maxSidePx = FLOATING_PANO_MAX_SIDE_PX)
                 } else {
                     null
                 }
-                bundle to bitmap
+                val stamp = repository.readPanoCacheStamp(islandId)
+                val watermark = repository.readMaxMinimapWatermark()
+                FloatingLoadPayload(bundle, decoded, stamp, watermark)
             }
-            val (bundle, bitmap) = loaded
-            if (bundle == null) return@launch
+            val bundle = loaded.bundle
+            val decoded = loaded.decoded
+            val stamp = loaded.stamp
+            if (bundle == null || capturedGen != loadGeneration) return@launch
             val merged = IslandTargetFilter.mergeObjects(bundle.objects, bundle.overrides)
             val evaluated = IslandTargetFilter.evaluate(
                 objects = bundle.objects,
                 overrides = bundle.overrides,
                 completedIds = bundle.dailyProgress.completedIds,
             )
+            val bitmap = decoded?.bitmap
+            if (_state.value.islandId != islandId) return@launch
+            siblingWatermarkUpdatedAtMs = loaded.watermark.first
+            siblingWatermarkMtimeMs = loaded.watermark.second
+            watermarkReady = true
+            panoCacheTracker.recordLoaded(
+                islandId = islandId,
+                stamp = stamp,
+                minimapState = bundle.minimapState,
+                bitmapWidth = bitmap?.width ?: 0,
+                bitmapHeight = bitmap?.height ?: 0,
+                sourceWidth = decoded?.sourceWidth ?: stamp?.panoW ?: 0,
+                sourceHeight = decoded?.sourceHeight ?: stamp?.panoH ?: 0,
+            )
+            // 直接替换 state 中的 Bitmap 引用，待 Compose 换帧后由 GC 回收，绝不对在用 ImageBitmap 调用 recycle()
             _state.update {
                 if (it.islandId != islandId) return@update it
                 it.copy(
@@ -508,40 +550,172 @@ class FloatingMinimapController(
             while (currentCoroutineContext().isActive) {
                 val id = _state.value.islandId
                 if (id != null) {
-                    val snapshot = withContext(Dispatchers.IO) {
-                        val live = repository.loadMinimapState(id)
-                        val progress = repository.loadDailyProgress(id)
-                        val diskOverrides = repository.loadOverrides(id)
-                        Triple(live, progress.completedIds, diskOverrides)
-                    }
-                    val (live, completed, diskOverrides) = snapshot
-                    _state.update { cur ->
-                        if (cur.islandId != id) return@update cur
-                        val overrideUpdated = diskOverrides.revision > cur.overrides.revision && !saveMutex.isLocked
-                        val nextOverrides = if (overrideUpdated) diskOverrides else cur.overrides
-                        val nextMerged = if (overrideUpdated) {
-                            IslandTargetFilter.mergeObjects(cur.rawObjects, nextOverrides)
-                        } else {
-                            cur.mergedObjects
-                        }
-                        val nextEval = if (overrideUpdated || completed != cur.completedIds) {
-                            IslandTargetFilter.evaluate(cur.rawObjects, nextOverrides, completedIds = completed)
-                        } else {
-                            cur.evaluated
-                        }
-                        cur.copy(
-                            minimapState = live,
-                            completedIds = completed,
-                            overrides = nextOverrides,
-                            mergedObjects = nextMerged,
-                            evaluated = nextEval,
-                        )
-                    }
+                    pollOnce(id)
                 }
                 delay(POLL_INTERVAL_MS)
             }
         }
     }
+
+    internal suspend fun pollOnce(id: String) {
+        val capturedGen = loadGeneration
+        val canFollowSibling = watermarkReady
+        val minSiblingUpdatedAtMs = siblingWatermarkUpdatedAtMs
+        val minSiblingFileMtimeMs = siblingWatermarkMtimeMs
+        val poll = withContext(Dispatchers.IO) {
+            val live = if (canFollowSibling) {
+                repository.loadLatestActiveMinimapState(
+                    currentIslandId = id,
+                    minSiblingUpdatedAtMs = minSiblingUpdatedAtMs,
+                    minSiblingFileMtimeMs = minSiblingFileMtimeMs,
+                )
+            } else {
+                repository.loadMinimapState(id)
+            }
+            val progress = repository.loadDailyProgress(id)
+            val diskOverrides = repository.loadOverrides(id)
+            val diskStamp = repository.readPanoCacheStamp(id)
+            FloatingPollSnapshot(live, progress.completedIds, diskOverrides, diskStamp)
+        }
+        if (capturedGen != loadGeneration || _state.value.islandId != id) return
+
+        val decision = panoCacheTracker.evaluate(
+            currentIslandId = id,
+            minimapState = poll.live,
+            diskStamp = poll.diskStamp,
+            autoFollowActiveIsland = true,
+            detectPhaseReadyBump = true,
+        )
+        if (decision != null) {
+            val canSwitch = decision.reason != PanoReloadReason.ISLAND_SWITCHED ||
+                withContext(Dispatchers.IO) {
+                    repository.islandDirOrNull(decision.targetIslandId)?.isDirectory == true
+                }
+            if (canSwitch) {
+                Timber.d(
+                    "Invalidating floating minimap cache for %s -> %s (reason=%s)",
+                    id,
+                    decision.targetIslandId,
+                    decision.reason,
+                )
+                reloadPanoramaInBackground(
+                    expectedCurrentId = id,
+                    decision = decision,
+                    triggerMinimapState = poll.live,
+                    capturedGen = capturedGen,
+                )
+                return
+            }
+        }
+
+        val live = poll.live
+        val completed = poll.completedIds
+        val diskOverrides = poll.diskOverrides
+        _state.update { cur ->
+            if (cur.islandId != id) return@update cur
+            val overrideUpdated = diskOverrides.revision > cur.overrides.revision && !saveMutex.isLocked
+            val nextOverrides = if (overrideUpdated) diskOverrides else cur.overrides
+            val nextMerged = if (overrideUpdated) {
+                IslandTargetFilter.mergeObjects(cur.rawObjects, nextOverrides)
+            } else {
+                cur.mergedObjects
+            }
+            val nextEval = if (overrideUpdated || completed != cur.completedIds) {
+                IslandTargetFilter.evaluate(cur.rawObjects, nextOverrides, completedIds = completed)
+            } else {
+                cur.evaluated
+            }
+            cur.copy(
+                minimapState = live,
+                completedIds = completed,
+                overrides = nextOverrides,
+                mergedObjects = nextMerged,
+                evaluated = nextEval,
+            )
+        }
+    }
+
+    private suspend fun reloadPanoramaInBackground(
+        expectedCurrentId: String,
+        decision: PanoReloadDecision,
+        triggerMinimapState: MinimapStateSnapshot?,
+        capturedGen: Long,
+    ) {
+        val targetId = decision.targetIslandId
+        val switchedIsland = targetId != expectedCurrentId
+        val loaded = withContext(Dispatchers.IO) {
+            val bundle = repository.loadIslandBundle(targetId)
+            val decoded = if (bundle?.hasPanorama == true) {
+                repository.decodePanoramaWithBounds(targetId, maxSidePx = FLOATING_PANO_MAX_SIDE_PX)
+            } else {
+                null
+            }
+            val stamp = repository.readPanoCacheStamp(targetId)
+            val watermark = repository.readMaxMinimapWatermark()
+            FloatingLoadPayload(bundle, decoded, stamp, watermark)
+        }
+        val bundle = loaded.bundle
+        val decoded = loaded.decoded
+        val stamp = loaded.stamp
+        if (bundle == null || capturedGen != loadGeneration || _state.value.islandId != expectedCurrentId) {
+            return
+        }
+        siblingWatermarkUpdatedAtMs = loaded.watermark.first
+        siblingWatermarkMtimeMs = loaded.watermark.second
+        watermarkReady = true
+        val bitmap = decoded?.bitmap
+        val effectiveLive = bundle.minimapState ?: if (switchedIsland) null else triggerMinimapState
+        panoCacheTracker.recordLoaded(
+            islandId = targetId,
+            stamp = stamp,
+            minimapState = bundle.minimapState,
+            bitmapWidth = bitmap?.width ?: 0,
+            bitmapHeight = bitmap?.height ?: 0,
+            sourceWidth = decoded?.sourceWidth ?: stamp?.panoW ?: 0,
+            sourceHeight = decoded?.sourceHeight ?: stamp?.panoH ?: 0,
+            triggerMinimapState = if (switchedIsland) null else triggerMinimapState,
+            triggeredDimReloadKey = decision.dimReloadKey,
+        )
+        // 先在 state 中切换为新 Bitmap，旧引用脱离 Compose 树后由 ART GC 安全释放
+        _state.update { cur ->
+            if (cur.islandId != expectedCurrentId) return@update cur
+            val keepLocalOverrides = !switchedIsland &&
+                (saveMutex.isLocked || bundle.overrides.revision < cur.overrides.revision)
+            val nextOverrides = if (keepLocalOverrides) cur.overrides else bundle.overrides
+            val nextMerged = IslandTargetFilter.mergeObjects(bundle.objects, nextOverrides)
+            val nextEval = IslandTargetFilter.evaluate(
+                objects = bundle.objects,
+                overrides = nextOverrides,
+                completedIds = bundle.dailyProgress.completedIds,
+            )
+            cur.copy(
+                islandId = targetId,
+                meta = bundle.meta,
+                rawObjects = bundle.objects,
+                mergedObjects = nextMerged,
+                overrides = nextOverrides,
+                completedIds = bundle.dailyProgress.completedIds,
+                evaluated = nextEval,
+                minimapState = effectiveLive,
+                grid = bundle.grid,
+                panoramaBitmap = bitmap,
+            )
+        }
+    }
+
+    private data class FloatingLoadPayload(
+        val bundle: IslandMapBundle?,
+        val decoded: DecodedPanorama?,
+        val stamp: PanoCacheStamp?,
+        val watermark: Pair<Long, Long>,
+    )
+
+    private data class FloatingPollSnapshot(
+        val live: MinimapStateSnapshot?,
+        val completedIds: Set<String>,
+        val diskOverrides: UserMapOverrides,
+        val diskStamp: PanoCacheStamp?,
+    )
 
     private fun stopPolling() {
         pollJob?.cancel()
@@ -614,6 +788,7 @@ class FloatingMinimapController(
         const val MINIMAP_TAG = "maafw_floating_minimap"
         const val CHIP_TAG = "maafw_floating_minimap_chip"
         private const val POLL_INTERVAL_MS = 250L
+        private const val FLOATING_PANO_MAX_SIDE_PX = 1024
         private const val EDIT_CHROME_HEIGHT_DP = 104
 
         /**

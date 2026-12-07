@@ -224,7 +224,7 @@
       "name": "PetitNpcChat",
       "entry": "PetitNpcChat",
       "label": "友邻 NPC 对话",
-      "description": "自动与当前或指定友邻完成多轮对话并可选优先金色选项，适合日常互动与好感提升。",
+      "description": "自动与指定或身旁友邻完成多轮对话并可选优先金色选项：支持 17 位常见友邻快捷选择、自动寻路定位或仅原地聊天、以及借助离线岛屿地图缓存导航。",
       "group": [
         "routine"
       ],
@@ -233,9 +233,12 @@
       ],
       "default_check": false,
       "option": [
+        "NpcChat_Target",
         "NpcChat_TargetName",
+        "NpcChat_NavMode",
         "NpcChat_Rounds",
-        "NpcChat_PreferGoldChoice"
+        "NpcChat_PreferGoldChoice",
+        "NpcChat_UseCachedMap"
       ]
     },
     {
@@ -267,7 +270,7 @@
       "name": "PetitCoastalFishing",
       "entry": "PetitCoastalFishing",
       "label": "海岸巡逻海钓",
-      "description": "站在海边沙滩或浅滩启动：适配晴天、翡翠晨光、黄昏晚霞、强日落与热带浅海等多光照水域，沿海岸往返巡逻、瞄准鱼影抛竿收线，遇礁石或栈桥自动掉头续跑。推荐使用 Shizuku 或 Root，无障碍模式下将自动降级为分段单指移动。",
+      "description": "支持从岛上任意位置启动（开启自动寻路到海边后将先自动前往海岸）：采用 2D 等高线纯追踪与多光照水域分割，沿海岸往返巡逻、瞄准鱼影抛竿收线，遇礁石或栈桥自动掉头续跑。推荐使用 Shizuku 或 Root，无障碍模式下将自动降级为分段单指移动。",
       "group": [
         "periodic"
       ],
@@ -279,6 +282,9 @@
         "CoastalFish_MaxCatches",
         "CoastalFish_PatrolMinutes",
         "CoastalFish_PatrolMode",
+        "CoastalFish_ShoreMode",
+        "CoastalFish_AutoNavToCoast",
+        "CoastalFish_UseCachedMap",
         "CoastalFish_TargetQuality",
         "CoastalFish_AutoEat",
         "CoastalFish_OcrCatchName",
@@ -290,7 +296,7 @@
       "name": "PetitRiverFishing",
       "entry": "PetitRiverFishing",
       "label": "河道巡逻钓鱼",
-      "description": "站在内陆河岸边启动：自动分割河道水域并沿岸巡逻寻鱼抛竿收线，遇障碍自动调整视角绕行。推荐使用 Shizuku 或 Root，无障碍模式下将自动降级为分段单指移动。",
+      "description": "站在内陆河岸边启动：自动分割河道水域并沿岸巡逻寻鱼抛竿收线，遇障碍自动调整视角绕行并可选联动离线岛屿地图缓存。推荐使用 Shizuku 或 Root，无障碍模式下将自动降级为分段单指移动。",
       "group": [
         "periodic"
       ],
@@ -302,6 +308,7 @@
         "RiverFish_MaxCatches",
         "RiverFish_PatrolMinutes",
         "RiverFish_PatrolMode",
+        "RiverFish_UseCachedMap",
         "RiverFish_AutoEat",
         "RiverFish_OcrCatchName",
         "RiverFish_GentleRedline",
@@ -312,7 +319,7 @@
       "name": "PetitBazaarBridgeFishing",
       "entry": "PetitBazaarBridgeFishing",
       "label": "星空街市绕桥钓鱼",
-      "description": "站在星空街市拱桥入口或任一桥角附近启动：自动切钓竿并按 H 形路线在四个桥角间巡航钓鱼，可选避让已有玩家的桥角。推荐使用 Shizuku 或 Root，无障碍模式下将自动降级为分段单指移动。",
+      "description": "站在星空街市拱桥入口或任一桥角附近启动：自动切钓竿并按 H 形路线在四个桥角间巡航钓鱼，可选避让已有玩家的桥角与联动离线地图缓存。推荐使用 Shizuku 或 Root，无障碍模式下将自动降级为分段单指移动。",
       "group": [
         "periodic"
       ],
@@ -324,6 +331,7 @@
         "BazaarFish_MaxCatches",
         "BazaarFish_PatrolMinutes",
         "BazaarFish_AvoidCompetition",
+        "BazaarFish_UseCachedMap",
         "BazaarFish_AutoEat",
         "BazaarFish_OcrCatchName",
         "BazaarFish_GentleRedline",
@@ -334,7 +342,7 @@
       "name": "PetitCoastalPickup",
       "entry": "PetitCoastalPickup",
       "label": "定时自动赶海",
-      "description": "沿海岸沙滩双道交替巡逻防涉水，自动拾取贝壳与珊瑚枝（可屏蔽雪球）并联动钳子赶海，支持按设定间隔多轮循环。推荐使用 Shizuku 或 Root，无障碍模式下将自动降级为分段单指移动。",
+      "description": "沿海岸沙滩双道交替巡逻防涉水（支持不在海边时先自动寻路前往海岸），自动拾取贝壳与珊瑚枝（可屏蔽雪球）并联动钳子赶海，支持按设定间隔多轮循环。推荐使用 Shizuku 或 Root，无障碍模式下将自动降级为分段单指移动。",
       "group": [
         "periodic"
       ],
@@ -346,6 +354,8 @@
         "CoastalPickup_FilterMode",
         "CoastalPickup_BlockSnowball",
         "CoastalPickup_PatrolMode",
+        "CoastalPickup_AutoNavToCoast",
+        "CoastalPickup_UseCachedMap",
         "CoastalPickup_PatrolMinutes",
         "CoastalPickup_IntervalMinutes",
         "CoastalPickup_MaxCycles",
@@ -425,7 +435,7 @@
       "name": "PetitAutoBugCatch",
       "entry": "PetitAutoBugCatch",
       "label": "自动捕虫",
-      "description": "采用半分辨率黄色候选预筛与 5 尺度透明掩膜模板匹配识别捕虫提示图标，命中后自动挥网捕捉并支持零饥饿补食。",
+      "description": "采用半分辨率黄色候选预筛与 5 尺度透明掩膜模板匹配识别捕虫提示图标，命中后自动挥网捕捉，支持零饥饿补食与可选离线岛屿地图缓存巡航。",
       "group": [
         "assist"
       ],
@@ -436,6 +446,7 @@
       "option": [
         "BugCatch_MaxCatches",
         "BugCatch_AutoEat",
+        "BugCatch_UseCachedMap",
         "BugCatch_MaxMinutes"
       ]
     },
@@ -443,7 +454,7 @@
       "name": "PetitAutoTongs",
       "entry": "PetitAutoTongs",
       "label": "自动钳子赶海",
-      "description": "采用半分辨率黄色候选预筛与 5 尺度透明掩膜模板匹配识别钳子赶海提示图标，命中后自动抓取并支持零饥饿补食。",
+      "description": "采用半分辨率黄色候选预筛与 5 尺度透明掩膜模板匹配识别钳子赶海提示图标，命中后自动抓取，支持零饥饿补食与可选离线岛屿地图缓存巡航。",
       "group": [
         "assist"
       ],
@@ -454,6 +465,7 @@
       "option": [
         "Tongs_MaxCatches",
         "Tongs_AutoEat",
+        "Tongs_UseCachedMap",
         "Tongs_MaxMinutes"
       ]
     },
@@ -530,7 +542,7 @@
       "name": "PetitAutoNavigate",
       "entry": "PetitAutoNavigate",
       "label": "自动信标寻路",
-      "description": "识别屏幕追踪信标靶心，自动控制虚拟摇杆与视角水平、俯仰闭环奔跑（含俯仰极性自适应、自动冲刺、卡死跳跃与侧翼绕行脱困）。推荐使用 Shizuku 或 Root，无障碍模式下将自动降级为分段单指移动。",
+      "description": "支持追踪屏幕信标/友邻或自动寻路前往海边（配合一键海钓）：自动控制虚拟摇杆与视角水平、俯仰闭环奔跑（含俯仰极性自适应、自动冲刺、卡死跳跃与侧翼绕行脱困），并可选联动离线岛屿地图缓存。推荐使用 Shizuku 或 Root，无障碍模式下将自动降级为分段单指移动。",
       "group": [
         "assist"
       ],
@@ -539,7 +551,9 @@
       ],
       "default_check": false,
       "option": [
+        "Nav_TargetType",
         "Nav_TargetName",
+        "Nav_UseCachedMap",
         "Nav_TimeoutS",
         "Nav_AllowSprint",
         "Nav_AllowJump"
@@ -549,7 +563,7 @@
       "name": "PetitIslandMapInit",
       "entry": "PetitIslandMapInit",
       "label": "初始化岛屿地图",
-      "description": "自动打开手机大地图并缩至最小档，按蛇形网格拖扫拼接岛屿全景图，离线识别普通树、果树与可通行栅格，可选执行步速自动标定并保留已有手动覆写。推荐使用 Shizuku 或 Root；无障碍单指模式将在宽限时间内提示手动双指缩至最小档（也可开启「假定已缩至最小档」跳过等待）。",
+      "description": "自动打开手机大地图并缩至最小档，默认采用四边见海自适应扫图与球面反投影校正拼接岛屿全景图（亦可切回固定行列蛇形扫图），离线识别普通树、果树与可通行栅格，可选执行步速自动标定并保留已有手动覆写。推荐使用 Shizuku 或 Root；无障碍单指模式将在宽限时间内提示手动双指缩至最小档（也可开启「假定已缩至最小档」跳过等待）。",
       "group": [
         "mapping"
       ],
@@ -558,6 +572,7 @@
       ],
       "default_check": false,
       "option": [
+        "MapInit_SweepMode",
         "MapInit_GridSize",
         "MapInit_RunAutoCalibration",
         "MapInit_PreserveOverrides",
@@ -570,7 +585,7 @@
       "name": "PetitIslandMapUpdate",
       "entry": "PetitIslandMapUpdate",
       "label": "增量更新岛屿地图",
-      "description": "按当前岛屿指纹（或指定岛屿 ID）重新扫描大地图，增量刷新果树当前挂果状态与树位缓存，同时保留既有区域圈选、手动改标与步速标定参数。",
+      "description": "按当前岛屿指纹（或指定岛屿 ID）重新扫描大地图（默认四边见海自适应扫图），增量刷新果树当前挂果状态与树位缓存，同时保留既有区域圈选、手动改标与步速标定参数。",
       "group": [
         "mapping"
       ],
@@ -580,6 +595,7 @@
       "default_check": false,
       "option": [
         "MapUpdate_IslandId",
+        "MapUpdate_SweepMode",
         "MapUpdate_GridSize",
         "MapUpdate_AssumeMinZoom",
         "MapUpdate_ManualZoomGraceS"
@@ -897,14 +913,220 @@
         }
       }
     },
+    "NpcChat_Target": {
+      "type": "select",
+      "label": "快捷选择目标友邻",
+      "description": "从常见友邻中直接选择目标；若在下方填写了自定义友邻名称，则优先使用自定义名称。默认「任意附近友邻 / 下方自定义」会直接与当前身旁或对话中的友邻交互。",
+      "default_case": "any",
+      "cases": [
+        {
+          "name": "any",
+          "label": "任意附近友邻 / 下方自定义",
+          "pipeline_override": {
+            "PetitNpcChat": {
+              "custom_action_param": {
+                "target_preset": ""
+              }
+            }
+          }
+        },
+        {
+          "name": "yunguo",
+          "label": "云果",
+          "pipeline_override": {
+            "PetitNpcChat": {
+              "custom_action_param": {
+                "target_preset": "云果"
+              }
+            }
+          }
+        },
+        {
+          "name": "mianduoli",
+          "label": "绵朵莉",
+          "pipeline_override": {
+            "PetitNpcChat": {
+              "custom_action_param": {
+                "target_preset": "绵朵莉"
+              }
+            }
+          }
+        },
+        {
+          "name": "huanxue",
+          "label": "幻雪",
+          "pipeline_override": {
+            "PetitNpcChat": {
+              "custom_action_param": {
+                "target_preset": "幻雪"
+              }
+            }
+          }
+        },
+        {
+          "name": "yizuoqi",
+          "label": "伊佐奇",
+          "pipeline_override": {
+            "PetitNpcChat": {
+              "custom_action_param": {
+                "target_preset": "伊佐奇"
+              }
+            }
+          }
+        },
+        {
+          "name": "duojielang",
+          "label": "多杰朗",
+          "pipeline_override": {
+            "PetitNpcChat": {
+              "custom_action_param": {
+                "target_preset": "多杰朗"
+              }
+            }
+          }
+        },
+        {
+          "name": "manman",
+          "label": "蛮蛮",
+          "pipeline_override": {
+            "PetitNpcChat": {
+              "custom_action_param": {
+                "target_preset": "蛮蛮"
+              }
+            }
+          }
+        },
+        {
+          "name": "rebeier",
+          "label": "热贝尔",
+          "pipeline_override": {
+            "PetitNpcChat": {
+              "custom_action_param": {
+                "target_preset": "热贝尔"
+              }
+            }
+          }
+        },
+        {
+          "name": "heyu",
+          "label": "鹤玉",
+          "pipeline_override": {
+            "PetitNpcChat": {
+              "custom_action_param": {
+                "target_preset": "鹤玉"
+              }
+            }
+          }
+        },
+        {
+          "name": "safeili",
+          "label": "萨飞里",
+          "pipeline_override": {
+            "PetitNpcChat": {
+              "custom_action_param": {
+                "target_preset": "萨飞里"
+              }
+            }
+          }
+        },
+        {
+          "name": "hapeinuo",
+          "label": "哈佩诺",
+          "pipeline_override": {
+            "PetitNpcChat": {
+              "custom_action_param": {
+                "target_preset": "哈佩诺"
+              }
+            }
+          }
+        },
+        {
+          "name": "tika",
+          "label": "缇卡",
+          "pipeline_override": {
+            "PetitNpcChat": {
+              "custom_action_param": {
+                "target_preset": "缇卡"
+              }
+            }
+          }
+        },
+        {
+          "name": "naleina",
+          "label": "纳蕾娜",
+          "pipeline_override": {
+            "PetitNpcChat": {
+              "custom_action_param": {
+                "target_preset": "纳蕾娜"
+              }
+            }
+          }
+        },
+        {
+          "name": "bayan",
+          "label": "巴彦",
+          "pipeline_override": {
+            "PetitNpcChat": {
+              "custom_action_param": {
+                "target_preset": "巴彦"
+              }
+            }
+          }
+        },
+        {
+          "name": "aishashani",
+          "label": "艾莎莎尼",
+          "pipeline_override": {
+            "PetitNpcChat": {
+              "custom_action_param": {
+                "target_preset": "艾莎莎尼"
+              }
+            }
+          }
+        },
+        {
+          "name": "mobai",
+          "label": "莫白",
+          "pipeline_override": {
+            "PetitNpcChat": {
+              "custom_action_param": {
+                "target_preset": "莫白"
+              }
+            }
+          }
+        },
+        {
+          "name": "gelian",
+          "label": "格连",
+          "pipeline_override": {
+            "PetitNpcChat": {
+              "custom_action_param": {
+                "target_preset": "格连"
+              }
+            }
+          }
+        },
+        {
+          "name": "moersi",
+          "label": "墨尔斯",
+          "pipeline_override": {
+            "PetitNpcChat": {
+              "custom_action_param": {
+                "target_preset": "墨尔斯"
+              }
+            }
+          }
+        }
+      ]
+    },
     "NpcChat_TargetName": {
       "type": "input",
-      "label": "目标友邻名称",
-      "description": "可选；留空则与当前身旁或对话中的友邻交互，填写名称后优先匹配对应名牌与选项。",
+      "label": "自定义友邻名称（覆盖上方预设）",
+      "description": "可选；填写后优先生效并匹配对应交互提示与名牌，留空则采用上方快捷选择或身旁任意友邻。",
       "inputs": [
         {
           "name": "target_name",
-          "label": "友邻名称（可选）",
+          "label": "自定义友邻名称（可选）",
           "pipeline_type": "string",
           "default": ""
         }
@@ -917,18 +1139,48 @@
         }
       }
     },
+    "NpcChat_NavMode": {
+      "type": "select",
+      "label": "友邻定位方式",
+      "description": "自动定位会先检查面前交互提示或当前对话，未找到再自动寻路前往；仅原地聊天不会移动角色，适合已在室内面对友邻时使用。",
+      "default_case": "auto",
+      "cases": [
+        {
+          "name": "auto",
+          "label": "自动定位（先检面前或对话中，未找到再寻路）",
+          "pipeline_override": {
+            "PetitNpcChat": {
+              "custom_action_param": {
+                "nav_mode": "auto"
+              }
+            }
+          }
+        },
+        {
+          "name": "nearby_only",
+          "label": "仅原地聊天（适合室内）",
+          "pipeline_override": {
+            "PetitNpcChat": {
+              "custom_action_param": {
+                "nav_mode": "nearby_only"
+              }
+            }
+          }
+        }
+      ]
+    },
     "NpcChat_Rounds": {
       "type": "input",
       "label": "对话轮数",
-      "description": "连续发起并完成的对话次数，范围 1–20，默认 3。",
+      "description": "连续发起并完成的对话次数，范围 0–50（填 0 表示持续循环直至手动停止），默认 3。",
       "inputs": [
         {
           "name": "rounds",
-          "label": "对话轮数（1–20）",
+          "label": "对话轮数（0=持续循环，0–50）",
           "pipeline_type": "int",
           "default": "3",
-          "verify": "^([1-9]|1[0-9]|20)$",
-          "pattern_msg": "请输入 1 到 20 之间的整数"
+          "verify": "^(0|[1-9]|[1-4][0-9]|50)$",
+          "pattern_msg": "请输入 0 到 50 之间的整数"
         }
       ],
       "pipeline_override": {
@@ -963,6 +1215,36 @@
             "PetitNpcChat": {
               "custom_action_param": {
                 "prefer_gold_choice": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "NpcChat_UseCachedMap": {
+      "type": "switch",
+      "label": "使用离线岛屿地图缓存导航",
+      "description": "寻找友邻时优先复用当前岛屿离线导航图与通行栅格规划路径；无缓存时自动静默降级为纯视觉寻路。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitNpcChat": {
+              "custom_action_param": {
+                "use_cached_map": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭（仅纯视觉）",
+          "pipeline_override": {
+            "PetitNpcChat": {
+              "custom_action_param": {
+                "use_cached_map": false
               }
             }
           }
@@ -1338,6 +1620,96 @@
             "PetitCoastalFishing": {
               "custom_action_param": {
                 "patrol_mode": "one_way"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "CoastalFish_ShoreMode": {
+      "type": "select",
+      "label": "沿岸循迹算法",
+      "description": "2D 等高线纯追踪基于距离场精确贴岸并自动忽略半岛对岸海面，显著降低凹湾卡顿与涉水误判；传统 1D 扫描线可作为兼容回退。",
+      "default_case": "contour_2d",
+      "cases": [
+        {
+          "name": "contour_2d",
+          "label": "2D 等高线纯追踪（推荐）",
+          "pipeline_override": {
+            "PetitCoastalFishing": {
+              "custom_action_param": {
+                "shore_mode": "contour_2d"
+              }
+            }
+          }
+        },
+        {
+          "name": "legacy_1d",
+          "label": "传统 1D 扫描线",
+          "pipeline_override": {
+            "PetitCoastalFishing": {
+              "custom_action_param": {
+                "shore_mode": "legacy_1d"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "CoastalFish_AutoNavToCoast": {
+      "type": "switch",
+      "label": "不在海边时先自动寻路到海边",
+      "description": "开启后支持从岛上任意位置启动：若当前视野不在海边，先自动导航至海岸线再开始巡逻海钓。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（一键海钓推荐）",
+          "pipeline_override": {
+            "PetitCoastalFishing": {
+              "custom_action_param": {
+                "auto_nav_to_coast": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭（假定已在海边）",
+          "pipeline_override": {
+            "PetitCoastalFishing": {
+              "custom_action_param": {
+                "auto_nav_to_coast": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "CoastalFish_UseCachedMap": {
+      "type": "switch",
+      "label": "使用离线岛屿地图缓存导航",
+      "description": "优先复用当前岛屿离线导航图辅助返海、区域过滤与脱困；无缓存时自动静默降级为纯视觉巡逻。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitCoastalFishing": {
+              "custom_action_param": {
+                "use_cached_map": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭（仅纯视觉）",
+          "pipeline_override": {
+            "PetitCoastalFishing": {
+              "custom_action_param": {
+                "use_cached_map": false
               }
             }
           }
@@ -1721,6 +2093,36 @@
         }
       ]
     },
+    "RiverFish_UseCachedMap": {
+      "type": "switch",
+      "label": "使用离线岛屿地图缓存导航",
+      "description": "优先复用当前岛屿离线导航图辅助沿岸寻路、区域过滤与脱困；无缓存时自动静默降级为纯视觉河岸巡逻。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitRiverFishing": {
+              "custom_action_param": {
+                "use_cached_map": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭（仅纯视觉）",
+          "pipeline_override": {
+            "PetitRiverFishing": {
+              "custom_action_param": {
+                "use_cached_map": false
+              }
+            }
+          }
+        }
+      ]
+    },
     "BazaarFish_MaxCatches": {
       "type": "input",
       "label": "目标钓获数量",
@@ -1915,6 +2317,36 @@
         }
       ]
     },
+    "BazaarFish_UseCachedMap": {
+      "type": "switch",
+      "label": "使用离线地图缓存辅助（被动挂载）",
+      "description": "仅在匹配到已有地图缓存时被动挂载辅助导航与状态上报，绝不主动开图或覆盖家园岛屿缓存；无缓存时静默回退。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitBazaarBridgeFishing": {
+              "custom_action_param": {
+                "use_cached_map": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitBazaarBridgeFishing": {
+              "custom_action_param": {
+                "use_cached_map": false
+              }
+            }
+          }
+        }
+      ]
+    },
     "CoastalPickup_FilterMode": {
       "type": "select",
       "label": "拾取目标过滤",
@@ -2021,6 +2453,66 @@
             "PetitCoastalPickup": {
               "custom_action_param": {
                 "patrol_mode": "one_way"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "CoastalPickup_AutoNavToCoast": {
+      "type": "switch",
+      "label": "不在海边时先自动寻路到海边",
+      "description": "开启后若当前不在海岸沙滩，先自动寻路前往海边再开始定时赶海巡逻。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitCoastalPickup": {
+              "custom_action_param": {
+                "auto_nav_to_coast": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭（假定已在海边）",
+          "pipeline_override": {
+            "PetitCoastalPickup": {
+              "custom_action_param": {
+                "auto_nav_to_coast": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "CoastalPickup_UseCachedMap": {
+      "type": "switch",
+      "label": "使用离线岛屿地图缓存导航",
+      "description": "优先复用当前岛屿离线导航图辅助返海、区域过滤与脱困；无缓存时自动静默降级为纯视觉巡逻。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitCoastalPickup": {
+              "custom_action_param": {
+                "use_cached_map": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭（仅纯视觉）",
+          "pipeline_override": {
+            "PetitCoastalPickup": {
+              "custom_action_param": {
+                "use_cached_map": false
               }
             }
           }
@@ -2831,6 +3323,36 @@
         }
       ]
     },
+    "BugCatch_UseCachedMap": {
+      "type": "switch",
+      "label": "使用离线岛屿地图缓存巡航",
+      "description": "存在当前岛屿离线导航图时按白/黑名单区域巡航找虫；无缓存或关闭时自动回退为原地监听捕捉。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitAutoBugCatch": {
+              "custom_action_param": {
+                "use_cached_map": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭（仅原地监听）",
+          "pipeline_override": {
+            "PetitAutoBugCatch": {
+              "custom_action_param": {
+                "use_cached_map": false
+              }
+            }
+          }
+        }
+      ]
+    },
     "BugCatch_MaxMinutes": {
       "type": "input",
       "label": "最长运行时长（分钟）",
@@ -2899,6 +3421,36 @@
             "PetitAutoTongs": {
               "custom_action_param": {
                 "auto_eat": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Tongs_UseCachedMap": {
+      "type": "switch",
+      "label": "使用离线岛屿地图缓存巡航",
+      "description": "存在当前岛屿离线导航图时按白/黑名单区域巡航赶海；无缓存或关闭时自动回退为原地监听抓取。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitAutoTongs": {
+              "custom_action_param": {
+                "use_cached_map": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭（仅原地监听）",
+          "pipeline_override": {
+            "PetitAutoTongs": {
+              "custom_action_param": {
+                "use_cached_map": false
               }
             }
           }
@@ -3165,10 +3717,40 @@
         }
       ]
     },
+    "Nav_TargetType": {
+      "type": "select",
+      "label": "寻路目标类型",
+      "description": "选择追踪屏幕友邻/信标，或自动寻路前往海边（可配合一键海岸海钓与赶海）。",
+      "default_case": "npc",
+      "cases": [
+        {
+          "name": "npc",
+          "label": "追踪友邻 / 信标",
+          "pipeline_override": {
+            "PetitAutoNavigate": {
+              "custom_action_param": {
+                "target_type": "npc"
+              }
+            }
+          }
+        },
+        {
+          "name": "coast",
+          "label": "自动寻路到海边（配合一键海钓）",
+          "pipeline_override": {
+            "PetitAutoNavigate": {
+              "custom_action_param": {
+                "target_type": "coast"
+              }
+            }
+          }
+        }
+      ]
+    },
     "Nav_TargetName": {
       "type": "input",
       "label": "到达校验目标名称",
-      "description": "可选；填写目标友邻或地点名称用于到达交互胶囊 OCR 确认，留空则追踪当前屏幕信标直至消失。",
+      "description": "可选；填写目标友邻或地点名称用于到达交互提示 OCR 确认，留空则追踪当前屏幕信标直至消失。",
       "inputs": [
         {
           "name": "target_name",
@@ -3184,6 +3766,36 @@
           }
         }
       }
+    },
+    "Nav_UseCachedMap": {
+      "type": "switch",
+      "label": "使用离线岛屿地图缓存导航",
+      "description": "优先复用当前岛屿离线导航图与 A* 通行栅格规划路径；无缓存时自动静默降级为纯信标视觉追踪。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitAutoNavigate": {
+              "custom_action_param": {
+                "use_cached_map": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭（仅视觉追踪）",
+          "pipeline_override": {
+            "PetitAutoNavigate": {
+              "custom_action_param": {
+                "use_cached_map": false
+              }
+            }
+          }
+        }
+      ]
     },
     "Nav_TimeoutS": {
       "type": "input",
@@ -3288,6 +3900,36 @@
           }
         }
       }
+    },
+    "MapInit_SweepMode": {
+      "type": "select",
+      "label": "扫图策略模式",
+      "description": "四边见海自适应扫图会自动向四个方向扩展直至边缘全部见海（最多 12×8 瓦片），无需手工猜岛屿尺寸；固定行列模式按下方网格尺寸执行蛇形拖扫。",
+      "default_case": "adaptive_ocean",
+      "cases": [
+        {
+          "name": "adaptive_ocean",
+          "label": "四边见海自适应扫图（推荐）",
+          "pipeline_override": {
+            "PetitIslandMapInit": {
+              "custom_action_param": {
+                "sweep_mode": "adaptive_ocean"
+              }
+            }
+          }
+        },
+        {
+          "name": "fixed_grid",
+          "label": "固定行列蛇形扫图",
+          "pipeline_override": {
+            "PetitIslandMapInit": {
+              "custom_action_param": {
+                "sweep_mode": "fixed_grid"
+              }
+            }
+          }
+        }
+      ]
     },
     "MapInit_GridSize": {
       "type": "select",
@@ -3500,6 +4142,36 @@
           }
         }
       }
+    },
+    "MapUpdate_SweepMode": {
+      "type": "select",
+      "label": "更新扫图策略模式",
+      "description": "四边见海自适应扫图自动覆盖全岛至四边见海；固定行列模式按下方网格尺寸执行蛇形拖扫。",
+      "default_case": "adaptive_ocean",
+      "cases": [
+        {
+          "name": "adaptive_ocean",
+          "label": "四边见海自适应扫图（推荐）",
+          "pipeline_override": {
+            "PetitIslandMapUpdate": {
+              "custom_action_param": {
+                "sweep_mode": "adaptive_ocean"
+              }
+            }
+          }
+        },
+        {
+          "name": "fixed_grid",
+          "label": "固定行列蛇形扫图",
+          "pipeline_override": {
+            "PetitIslandMapUpdate": {
+              "custom_action_param": {
+                "sweep_mode": "fixed_grid"
+              }
+            }
+          }
+        }
+      ]
     },
     "MapUpdate_GridSize": {
       "type": "select",
@@ -4150,7 +4822,7 @@
     {
       "name": "CoastalFishing",
       "label": "海岸巡逻海钓",
-      "description": "站在海边沙滩启动（默认 20 条、15 分钟往返巡逻）：多光照水域分割融合 ONNX 鱼影检测，遇礁石或栈桥自动掉头。推荐使用 Shizuku 或 Root，无障碍模式下将自动降级为分段单指移动。",
+      "description": "支持从岛上任意位置一键开钓（默认 20 条、15 分钟往返巡逻）：不在海边时先自动寻路前往海岸，再以 2D 等高线纯追踪与多光照水域分割融合 ONNX 鱼影检测，遇礁石或栈桥自动掉头。推荐使用 Shizuku 或 Root，无障碍模式下将自动降级为分段单指移动。",
       "controller": [
         "petit_android"
       ],
@@ -4166,6 +4838,9 @@
               "patrol_minutes": "15"
             },
             "CoastalFish_PatrolMode": "loop",
+            "CoastalFish_ShoreMode": "contour_2d",
+            "CoastalFish_AutoNavToCoast": "on",
+            "CoastalFish_UseCachedMap": "on",
             "CoastalFish_TargetQuality": "all",
             "CoastalFish_AutoEat": "on",
             "CoastalFish_OcrCatchName": "on",
@@ -4187,7 +4862,7 @@
     {
       "name": "CoastalPickup",
       "label": "定时自动赶海",
-      "description": "默认沿沙滩往返巡逻 5 分钟，仅拾取贝壳与珊瑚枝、屏蔽雪球并联动钳子赶海（默认 1 轮，可按需调大循环轮数与 30 分钟间隔）。推荐使用 Shizuku 或 Root，无障碍模式下将自动降级为分段单指移动。",
+      "description": "默认沿沙滩往返巡逻 5 分钟（不在海边时先自动寻路前往海岸），仅拾取贝壳与珊瑚枝、屏蔽雪球并联动钳子赶海（默认 1 轮，可按需调大循环轮数与 30 分钟间隔）。推荐使用 Shizuku 或 Root，无障碍模式下将自动降级为分段单指移动。",
       "controller": [
         "petit_android"
       ],
@@ -4199,6 +4874,8 @@
             "CoastalPickup_FilterMode": "shell_coral",
             "CoastalPickup_BlockSnowball": "on",
             "CoastalPickup_PatrolMode": "loop",
+            "CoastalPickup_AutoNavToCoast": "on",
+            "CoastalPickup_UseCachedMap": "on",
             "CoastalPickup_PatrolMinutes": {
               "patrol_minutes": "5"
             },
@@ -4273,6 +4950,7 @@
           "name": "PetitIslandMapInit",
           "enabled": false,
           "option": {
+            "MapInit_SweepMode": "adaptive_ocean",
             "MapInit_GridSize": "3x3",
             "MapInit_RunAutoCalibration": "on",
             "MapInit_PreserveOverrides": "on",

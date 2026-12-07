@@ -1691,6 +1691,14 @@
     <string name="map_zone_default_exclude_label">跳过区 %1$d</string>
     <string name="map_zone_tree_count">%1$d 棵树</string>
     <string name="map_zone_scope_woodcutting">仅砍树</string>
+    <string name="map_zone_scope_coastal_fishing">海岸海钓</string>
+    <string name="map_zone_scope_river_fishing">河道钓鱼</string>
+    <string name="map_zone_scope_bazaar_fishing">街市绕桥钓</string>
+    <string name="map_zone_scope_coastal_pickup">定时赶海</string>
+    <string name="map_zone_scope_bug_catch">自动捕虫</string>
+    <string name="map_zone_scope_tongs">钳子赶海</string>
+    <string name="map_zone_scope_npc_chat">友邻对话</string>
+    <string name="map_zone_scope_auto_navigate">自动寻路</string>
     <string name="map_zone_scope_all">全部任务 (*)</string>
     <string name="map_zone_rename_title">重命名区域</string>
     <string name="map_zone_rename_hint">区域名称</string>

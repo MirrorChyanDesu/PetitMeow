@@ -31,6 +31,7 @@ add_library(petit_core STATIC
     src/water_vision.cpp
     src/water_river_vision.cpp
     src/water_fish_vision.cpp
+    src/coastal_contour.cpp
     src/bobber_vision.cpp
     src/exploration_vision.cpp
     src/claim_vision.cpp
@@ -47,12 +48,25 @@ add_library(petit_core STATIC
     src/task_patrol_pickup.cpp
     src/task_assist.cpp
     src/nav/homography_stitch.cpp
+    src/nav/spherical_stitch.cpp
+    src/nav/spherical_graph.cpp
+    src/nav/spherical_affine.cpp
+    src/nav/spherical_blend.cpp
+    src/nav/spherical_grid.cpp
     src/nav/island_cache.cpp
     src/nav/voxel_detector.cpp
     src/nav/pose_estimator.cpp
+    src/nav/player_locator.cpp
+    src/nav/player_locator_offscreen.cpp
+    src/nav/player_locator_adaptive.cpp
+    src/nav/woodcutting_vision.cpp
     src/nav/route_planner.cpp
+    src/nav/mobile_map_io.cpp
     src/nav/nav_session.cpp
+    src/nav/coast_navigator.cpp
+    src/nav/map_sweep_calib.cpp
     src/nav/task_nav_actions.cpp
+    src/nav/task_woodcutting.cpp
 )
 
 target_include_directories(petit_core PUBLIC
@@ -137,6 +151,9 @@ if (PETIT_BUILD_TESTS)
         tests/test_v3_nav.cpp
         tests/test_v4_nav_migration.cpp
         tests/test_v5_multiclass_nn.cpp
+        tests/test_v6_nav_upgrade.cpp
+        tests/test_v6_nav_pose_session.cpp
+        tests/test_v6_coastal_social.cpp
     )
     target_link_libraries(petit_agent_tests PRIVATE petit_core)
     target_include_directories(petit_agent_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
