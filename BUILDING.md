@@ -197,7 +197,7 @@ pwsh -NoProfile -File scripts/build-agent.ps1 -HostOnly
 | `resource/model/ocr/keys.txt` | PP-OCRv6 词典 | 是 | `74947` | `b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d` | `MIT AND Apache-2.0` |
 | `resource/model/detect/fishing/fish_n_640.onnx` | 鱼影 YOLO 检测（640×640，`fp16-weights`） | 否 | `4978850` | `5d434b9de5d5c10d2b2dc042fa358d0d2124a37d5e0f5738b5cb5bd6ac307639` | `GPL-3.0-only / AGPL-3.0-only` |
 | `resource/data/redeem_codes.json` | 11 个内置公测兑换码（`2026-12-04`） | 是 | `235` | `d5548256f305be9e16d9627c19ee8bcf07a146cc7c8691050d48a96f7909a9bf` | `AGPL-3.0-only` |
-| `resource/icon.png` | 默认应用与资源包图标 | 否 | `524219` | `480bf808781592c2b163c92c4f7e30329267893f9235fb36829ca1ec2a4985ee` | 见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) |
+| `resource/icon.png` | 默认应用与资源包图标 | 否 | `331983` | `6ba1cdd4d4d22c68fbfa89868aa546b449625e81adf413ce26ba460493e9a153` | 见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) |
 
 更新任意模型或数据文件时，必须同步更新 `resource/manifest.json` 中的体积与 SHA-256，并在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 记录来源与许可。
 

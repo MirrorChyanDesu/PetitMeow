@@ -197,7 +197,7 @@ All paths are relative to `resource/` (extracted `<piRoot>`). Both packing and `
 | `resource/model/ocr/keys.txt` | PP-OCRv6 dictionary | Yes | `74947` | `b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d` | `MIT AND Apache-2.0` |
 | `resource/model/detect/fishing/fish_n_640.onnx` | YOLO fish-shadow detector (640×640, `fp16-weights`) | No | `4978850` | `5d434b9de5d5c10d2b2dc042fa358d0d2124a37d5e0f5738b5cb5bd6ac307639` | `GPL-3.0-only / AGPL-3.0-only` |
 | `resource/data/redeem_codes.json` | 11 built-in open-beta gift codes (`2026-12-04`) | Yes | `235` | `d5548256f305be9e16d9627c19ee8bcf07a146cc7c8691050d48a96f7909a9bf` | `AGPL-3.0-only` |
-| `resource/icon.png` | Default app & resource pack icon | No | `524219` | `480bf808781592c2b163c92c4f7e30329267893f9235fb36829ca1ec2a4985ee` | See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) |
+| `resource/icon.png` | Default app & resource pack icon | No | `331983` | `6ba1cdd4d4d22c68fbfa89868aa546b449625e81adf413ce26ba460493e9a153` | See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) |
 
 Whenever updating a model or data asset, update both byte size and SHA-256 in `resource/manifest.json` and document source/license in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 

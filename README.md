@@ -19,7 +19,7 @@
 
 Powered by [MaaFramework](https://github.com/MaaXYZ/MaaFramework) & [MaaFwApp](https://github.com/Aliothmoon/MaaFwApp)
 
-[下载最新版](https://github.com/huanxin886/PetitMeow/releases) · [用户手册](docs/zh/user/manual.md) · [更新日志](CHANGELOG.md) · [构建指南](BUILDING.md)
+[官方网站](https://petitmeow.cn) · [下载最新版](https://github.com/huanxin886/PetitMeow/releases) · [用户手册](docs/zh/user/manual.md) · [更新日志](CHANGELOG.md) · [构建指南](BUILDING.md)
 
 </div>
 

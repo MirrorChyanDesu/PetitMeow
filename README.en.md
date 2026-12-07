@@ -19,7 +19,7 @@ Built on **MaaFramework v5.16.1** (Project Interface V2) and a self-contained **
 
 Powered by [MaaFramework](https://github.com/MaaXYZ/MaaFramework) & [MaaFwApp](https://github.com/Aliothmoon/MaaFwApp)
 
-[Download Latest](https://github.com/huanxin886/PetitMeow/releases) · [User Manual](docs/en/user/manual.md) · [Changelog](CHANGELOG.en.md) · [Build Guide](BUILDING.en.md)
+[Official Website](https://petitmeow.cn) · [Download Latest](https://github.com/huanxin886/PetitMeow/releases) · [User Manual](docs/en/user/manual.md) · [Changelog](CHANGELOG.en.md) · [Build Guide](BUILDING.en.md)
 
 </div>
 

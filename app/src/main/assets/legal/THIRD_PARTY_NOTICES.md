@@ -33,7 +33,7 @@
 | `resource/model/ocr/keys.txt` | PP-OCRv6 字典 | 是（OCR） | `74947` | `b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d` | MaaCommonAssets (`MIT`) / PaddleOCR (`Apache-2.0`) |
 | `resource/model/detect/fishing/fish_n_640.onnx` | 鱼影检测（640×640 YOLO，`fp16-weights`） | 否（可选） | `4978850` | `5d434b9de5d5c10d2b2dc042fa358d0d2124a37d5e0f5738b5cb5bd6ac307639` | `mywen35-beep/XXB`（`GPL-3.0-only` / Ultralytics `AGPL-3.0`） |
 | `resource/data/redeem_codes.json` | 内置公测兑换码清单（11 项，更新于 `2026-12-04`） | 是（兑换任务） | `235` | `d5548256f305be9e16d9627c19ee8bcf07a146cc7c8691050d48a96f7909a9bf` | 只读复制自 `architect9331/MaaPetit` `resource/data/redeem_codes.json`（`AGPL-3.0-only`，仅本地离线读取） |
-| `resource/icon.png` | 默认应用与 PI 图标 | 否 | `524219` | `480bf808781592c2b163c92c4f7e30329267893f9235fb36829ca1ec2a4985ee` | 复用自 `architect9331/MaaPetit` `resource/icon.png`（保留原作者及相关权利人权益） |
+| `resource/icon.png` | 默认应用与 PI 图标 | 否 | `331983` | `6ba1cdd4d4d22c68fbfa89868aa546b449625e81adf413ce26ba460493e9a153` | 本项目手绘蜡笔风鹊可图标（保留《星布谷地》原角色及相关权利人权益） |
 
 ---
 
