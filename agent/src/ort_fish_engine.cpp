@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <fstream>
+#include <system_error>
 
 #include "petit/illuminant.hpp"
 #include "petit/json_lite.hpp"
@@ -39,6 +41,98 @@ double box_water_ratio(const FishDetection& det, const ImageView& water_mask) {
     }
     const int on = count_nonzero(water_mask, {x0, y0, x1 - x0, y1 - y0});
     return static_cast<double>(on) / static_cast<double>((x1 - x0) * (y1 - y0));
+}
+
+bool read_protobuf_varint(const std::uint8_t* data,
+                          std::size_t len,
+                          std::size_t& pos,
+                          std::uint64_t& out) {
+    out = 0;
+    for (int i = 0; i < 10; ++i) {
+        if (pos >= len) {
+            return false;
+        }
+        const std::uint8_t byte = data[pos++];
+        // 标准 uint64 varint 第 10 字节仅允许 1 位有效载荷且不可继续。
+        if (i == 9 && byte > 0x01u) {
+            return false;
+        }
+        out |= static_cast<std::uint64_t>(byte & 0x7Fu) << (static_cast<unsigned>(i) * 7u);
+        if ((byte & 0x80u) == 0u) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool is_canonical_bmp_header(const std::uint8_t* data,
+                             std::size_t len,
+                             std::uint64_t total_file_bytes) {
+    if (len < 10u || total_file_bytes < 14u || data[0] != 0x42u || data[1] != 0x4Du) {
+        return false;
+    }
+    const std::uint32_t bmp_size =
+        static_cast<std::uint32_t>(data[2]) |
+        (static_cast<std::uint32_t>(data[3]) << 8u) |
+        (static_cast<std::uint32_t>(data[4]) << 16u) |
+        (static_cast<std::uint32_t>(data[5]) << 24u);
+    const bool reserved_zero =
+        (data[6] == 0u && data[7] == 0u && data[8] == 0u && data[9] == 0u);
+    return reserved_zero && static_cast<std::uint64_t>(bmp_size) == total_file_bytes;
+}
+
+bool has_onnx_model_proto_magic(const std::uint8_t* data,
+                                std::size_t len,
+                                std::uint64_t total_file_bytes) {
+    if (data == nullptr || len < 2u || total_file_bytes < len) {
+        return false;
+    }
+    // 排除与 field 8 (opset_import = 0x42) 首字节冲突的标准 BMP 文件头 ("BM" + u32 size + 0x00000000)。
+    if (is_canonical_bmp_header(data, len, total_file_bytes)) {
+        return false;
+    }
+
+    std::size_t pos = 0;
+    std::uint64_t tag = 0;
+    if (!read_protobuf_varint(data, len, pos, tag)) {
+        return false;
+    }
+    const std::uint64_t wire_type = tag & 0x07u;
+    const std::uint64_t field_num = tag >> 3u;
+
+    // 仅接受 ONNX ModelProto 规范顶层字段及其最小规范 varint tag 字节长：
+    // varint(0): 1=ir_version (0x08), 5=model_version (0x28)
+    // length-delimited(2): 2=producer_name (0x12), 3=producer_version (0x1A), 4=domain (0x22),
+    //   6=doc_string (0x32), 7=graph (0x3A), 8=opset_import (0x42), 14=metadata_props (0x72),
+    //   20=training_info (0xA2 0x01), 25=functions (0xCA 0x01), 26=configuration (0xD2 0x01)。
+    bool known_field = false;
+    if (wire_type == 0u && pos == 1u) {
+        known_field = (field_num == 1u || field_num == 5u);
+    } else if (wire_type == 2u) {
+        if (pos == 1u) {
+            known_field = (field_num == 2u || field_num == 3u || field_num == 4u ||
+                           field_num == 6u || field_num == 7u || field_num == 8u ||
+                           field_num == 14u);
+        } else if (pos == 2u) {
+            known_field = (field_num == 20u || field_num == 25u || field_num == 26u);
+        }
+    }
+    if (!known_field) {
+        return false;
+    }
+
+    std::uint64_t payload_varint = 0;
+    if (!read_protobuf_varint(data, len, pos, payload_varint)) {
+        return false;
+    }
+    if (wire_type == 0u) {
+        if (field_num == 1u) {
+            return payload_varint >= 1u && payload_varint <= 1000u;
+        }
+        return true;
+    }
+    const std::uint64_t remaining = total_file_bytes - static_cast<std::uint64_t>(pos);
+    return payload_varint <= remaining;
 }
 
 } // namespace
@@ -112,10 +206,12 @@ void mask_hud_for_fish_detect(Image& bgr_frame, const CoordMapper& mapper) {
     zero_rect(br_x0, br_y0, w - 1, h - 1);
 }
 
-std::vector<FishDetection> parse_maa_nn_detect_detail(std::string_view detail_json,
-                                                      double conf_threshold,
-                                                      int fish_class_id) {
-    std::vector<FishDetection> out;
+std::vector<MultiClassDetection> parse_maa_multiclass_detect_detail(
+    std::string_view detail_json,
+    const std::vector<std::string>& labels,
+    const std::vector<int>& allowed_class_ids,
+    double conf_threshold) {
+    std::vector<MultiClassDetection> out;
     if (detail_json.empty()) {
         return out;
     }
@@ -136,14 +232,19 @@ std::vector<FishDetection> parse_maa_nn_detect_detail(std::string_view detail_js
         if (const auto* cv = item.find("cls_index"); cv && cv->is_number()) {
             cls_id = cv->as_int(0);
         }
-        if (fish_class_id >= 0 && cls_id != fish_class_id) {
+        if (!allowed_class_ids.empty()) {
+            if (std::find(allowed_class_ids.begin(), allowed_class_ids.end(), cls_id) ==
+                allowed_class_ids.end()) {
+                continue;
+            }
+        } else if (cls_id < 0) {
             continue;
         }
         double score = 0.0;
         if (const auto* sv = item.find("score"); sv && sv->is_number()) {
             score = sv->as_double(0.0);
         }
-        if (score < conf_threshold) {
+        if (!std::isfinite(score) || score < conf_threshold) {
             continue;
         }
         const auto* bv = item.find("box");
@@ -155,17 +256,68 @@ std::vector<FishDetection> parse_maa_nn_detect_detail(std::string_view detail_js
         const double y = b[1].as_double();
         const double w = b[2].as_double();
         const double h = b[3].as_double();
-        if (w <= 0.0 || h <= 0.0) continue;
-        out.push_back(FishDetection{x, y, x + w, y + h, score, cls_id});
+        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(w) || !std::isfinite(h) ||
+            w <= 0.0 || h <= 0.0) {
+            continue;
+        }
+        const int rw = static_cast<int>(std::lround(w));
+        const int rh = static_cast<int>(std::lround(h));
+        if (rw <= 0 || rh <= 0) {
+            continue;
+        }
+
+        std::string resolved_label;
+        if (!labels.empty() && cls_id >= 0 && static_cast<std::size_t>(cls_id) < labels.size()) {
+            resolved_label = labels[static_cast<std::size_t>(cls_id)];
+        } else if (const auto* lv = item.find("label");
+                   lv && lv->is_string() && !lv->as_string().empty()) {
+            resolved_label = lv->as_string();
+        } else if (cls_id >= 0 && static_cast<std::size_t>(cls_id) < kDefaultMultiClassLabels.size()) {
+            resolved_label = std::string(kDefaultMultiClassLabels[static_cast<std::size_t>(cls_id)]);
+        } else {
+            resolved_label = "class_" + std::to_string(cls_id);
+        }
+
+        MultiClassDetection det{};
+        det.class_id = cls_id;
+        det.label = std::move(resolved_label);
+        det.box = Rect{static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y)), rw, rh};
+        det.score = static_cast<float>(score);
+        out.push_back(std::move(det));
     }
     return out;
 }
 
-std::string build_maa_nn_detect_param(const Rect& roi,
-                                      std::string_view model_rel_path,
-                                      double conf_threshold,
-                                      int expected_class,
-                                      InferenceEp ep) {
+std::vector<FishDetection> parse_maa_nn_detect_detail(std::string_view detail_json,
+                                                      double conf_threshold,
+                                                      int fish_class_id) {
+    const std::vector<int> allowed =
+        (fish_class_id >= 0) ? std::vector<int>{fish_class_id} : std::vector<int>{};
+    const auto multi = parse_maa_multiclass_detect_detail(detail_json, {}, allowed, conf_threshold);
+    std::vector<FishDetection> out;
+    out.reserve(multi.size());
+    for (const auto& m : multi) {
+        const double x1 = static_cast<double>(m.box.x);
+        const double y1 = static_cast<double>(m.box.y);
+        out.push_back(FishDetection{
+            x1,
+            y1,
+            x1 + static_cast<double>(m.box.w),
+            y1 + static_cast<double>(m.box.h),
+            static_cast<double>(m.score),
+            m.class_id,
+        });
+    }
+    return out;
+}
+
+std::string build_maa_multiclass_detect_param(
+    std::string_view model_rel_path,
+    const std::vector<std::string>& labels,
+    const std::vector<int>& expected_class_ids,
+    double threshold,
+    const Rect& roi,
+    InferenceEp ep) {
     JsonValue roi_arr = JsonValue::array();
     roi_arr.push_back(roi.x);
     roi_arr.push_back(roi.y);
@@ -173,15 +325,27 @@ std::string build_maa_nn_detect_param(const Rect& roi,
     roi_arr.push_back(roi.h);
 
     JsonValue exp_arr = JsonValue::array();
-    exp_arr.push_back(expected_class);
+    for (int cls_id : expected_class_ids) {
+        exp_arr.push_back(cls_id);
+    }
 
+    const double clamped_thr = std::clamp(threshold, 0.05, 0.99);
+    const std::size_t thr_count = std::max<std::size_t>(1u, expected_class_ids.size());
     JsonValue thr_arr = JsonValue::array();
-    thr_arr.push_back(std::clamp(conf_threshold, 0.05, 0.99));
+    for (std::size_t i = 0; i < thr_count; ++i) {
+        thr_arr.push_back(clamped_thr);
+    }
 
     JsonValue labels_arr = JsonValue::array();
-    labels_arr.push_back("fishA");
-    labels_arr.push_back("yupiao");
-    labels_arr.push_back("yupiao2");
+    if (!labels.empty()) {
+        for (const auto& lbl : labels) {
+            labels_arr.push_back(lbl);
+        }
+    } else {
+        for (std::string_view lbl : kDefaultMultiClassLabels) {
+            labels_arr.push_back(std::string(lbl));
+        }
+    }
 
     JsonValue root = JsonValue::object();
     root.set("roi", std::move(roi_arr));
@@ -193,6 +357,51 @@ std::string build_maa_nn_detect_param(const Rect& roi,
         root.set("inference_ep", inference_ep_to_string(ep));
     }
     return root.dump();
+}
+
+std::string build_maa_nn_detect_param(const Rect& roi,
+                                      std::string_view model_rel_path,
+                                      double conf_threshold,
+                                      int expected_class,
+                                      InferenceEp ep) {
+    return build_maa_multiclass_detect_param(
+        model_rel_path, legacy_fish_label_list(), {expected_class}, conf_threshold, roi, ep);
+}
+
+OnnxModelDescriptor inspect_onnx_model_descriptor(const std::filesystem::path& model_path) {
+    OnnxModelDescriptor desc{};
+    desc.filename = model_path.filename().string();
+    if (model_path.empty()) {
+        return desc;
+    }
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(model_path, ec) || ec) {
+        return desc;
+    }
+    const auto fsize = std::filesystem::file_size(model_path, ec);
+    if (ec) {
+        return desc;
+    }
+    desc.exists = true;
+    desc.size_bytes = static_cast<std::uint64_t>(fsize);
+    if (desc.size_bytes < 2u) {
+        return desc;
+    }
+    std::ifstream ifs(model_path, std::ios::binary);
+    if (!ifs.is_open()) {
+        return desc;
+    }
+    constexpr std::size_t kHeaderProbeBytes = 64u;
+    const auto to_read = static_cast<std::size_t>(
+        std::min<std::uint64_t>(desc.size_bytes, kHeaderProbeBytes));
+    std::uint8_t header[kHeaderProbeBytes] = {};
+    ifs.read(reinterpret_cast<char*>(header), static_cast<std::streamsize>(to_read));
+    const auto nread = ifs.gcount();
+    if (nread >= 2) {
+        desc.has_magic_ok = has_onnx_model_proto_magic(
+            header, static_cast<std::size_t>(nread), desc.size_bytes);
+    }
+    return desc;
 }
 
 OrtProbeInfo probe_onnxruntime_library(const char* lib_name) {

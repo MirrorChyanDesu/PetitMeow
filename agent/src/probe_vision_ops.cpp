@@ -11,6 +11,7 @@
 #include "petit/dialogue_detector.hpp"
 #include "petit/exploration_vision.hpp"
 #include "petit/food_vision.hpp"
+#include "petit/ort_fish_engine.hpp"
 #include "petit/water_vision.hpp"
 
 namespace petit::probe_detail {
@@ -121,6 +122,46 @@ bool detect_is_sprinting(const ImageView& frame_bgr, const CoordMapper& mapper) 
         }
     }
     return total > 0 && (static_cast<double>(glow) / static_cast<double>(total) >= 0.08);
+}
+
+JsonValue build_anonymous_nn_model_entry(const ResourceResolver& resolver,
+                                         std::string_view filename,
+                                         std::string_view primary_rel,
+                                         std::string_view fallback_rel) {
+    OnnxModelDescriptor desc{};
+    desc.filename = std::string(filename);
+    auto resolved = resolver.resolve_model(primary_rel);
+    if (!resolved.has_value() && !fallback_rel.empty()) {
+        resolved = resolver.resolve_model(fallback_rel);
+    }
+    if (resolved.has_value()) {
+        desc = inspect_onnx_model_descriptor(*resolved);
+        // 强制仅输出纯文件名与字节数，绝不泄漏绝对路径、盘符或 PII。
+        desc.filename = std::string(filename);
+    }
+    JsonValue entry = JsonValue::object();
+    entry.set("filename", desc.filename);
+    entry.set("exists", desc.exists);
+    entry.set("size_bytes", static_cast<std::int64_t>(desc.size_bytes));
+    entry.set("has_magic_ok", desc.has_magic_ok);
+    return entry;
+}
+
+JsonValue build_anonymous_nn_models_json(const ResourceResolver& resolver) {
+    JsonValue models = JsonValue::object();
+    models.set("fish_n_640.onnx",
+               build_anonymous_nn_model_entry(resolver, "fish_n_640.onnx",
+                                              "detect/fishing/fish_n_640.onnx",
+                                              "fishing/fish_n_640.onnx"));
+    models.set("petit_multi_n.onnx",
+               build_anonymous_nn_model_entry(resolver, "petit_multi_n.onnx",
+                                              "detect/fishing/petit_multi_n.onnx",
+                                              "fishing/petit_multi_n.onnx"));
+    models.set("voxel_n.onnx",
+               build_anonymous_nn_model_entry(resolver, "voxel_n.onnx",
+                                              "detect/nav/voxel_n.onnx",
+                                              "nav/voxel_n.onnx"));
+    return models;
 }
 
 } // namespace
@@ -244,6 +285,7 @@ ProbeResponse handle_inspect_water_vision(const JsonValue& req,
     }
 
     out.set("beach_collectibles", std::move(beach_arr));
+    out.set("nn_models", build_anonymous_nn_models_json(resolver));
     return {kProbeExitOk, std::move(out)};
 }
 

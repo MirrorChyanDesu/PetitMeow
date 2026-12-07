@@ -255,7 +255,7 @@ class TelemetryController internal constructor(
         }
         refreshThermalAsync()
         if (enabled) {
-            scope.launch(MaaDispatchers.IO) {
+            scope.launch(ioDispatcher) {
                 loadAndCacheSecrets()
                 if (synchronized(lock) { active == null }) return@launch
                 runCatching { collectRunTags() }
@@ -592,7 +592,7 @@ class TelemetryController internal constructor(
             tags = emptyMap(),
             span = NoOpSpan.getInstance(),
         )
-        scope.launch(MaaDispatchers.IO) {
+        scope.launch(ioDispatcher) {
             val jpeg = runCatching { maskedScreenshotProvider(syntheticFailure) }.getOrNull()
                 ?.takeIf { it.isNotEmpty() && it.size <= RunDiagnosticsStore.MAX_SCREENSHOT_BYTES }
             val stillActive = synchronized(lock) { active } ?: return@launch
@@ -637,7 +637,7 @@ class TelemetryController internal constructor(
             .onFailure { Timber.w(it, "Failed to init telemetry") }
             .onSuccess {
                 synchronized(lock) { active = telemetry }
-                scope.launch(MaaDispatchers.IO) { loadAndCacheSecrets() }
+                scope.launch(ioDispatcher) { loadAndCacheSecrets() }
             }
     }
 

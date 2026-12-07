@@ -1,7 +1,10 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -101,6 +104,42 @@ public:
 private:
     InferenceCallback cb_;
 };
+
+// 带透明回退的体素对象检测器：优先调用可选 ONNX 主检测器；若主检测器为空、抛异常、
+// 返回失败或产出空/无效掩膜与对象列表，则无缝回退 ClassicalVoxelObjectDetector。
+class FallbackVoxelObjectDetector final : public IMapObjectDetector {
+public:
+    explicit FallbackVoxelObjectDetector(
+        std::unique_ptr<OnnxVoxelObjectDetector> primary = nullptr,
+        ClassicalDetectorConfig fallback_cfg = {});
+
+    FallbackVoxelObjectDetector(FallbackVoxelObjectDetector&& other) noexcept;
+    FallbackVoxelObjectDetector& operator=(FallbackVoxelObjectDetector&& other) noexcept;
+    FallbackVoxelObjectDetector(const FallbackVoxelObjectDetector&) = delete;
+    FallbackVoxelObjectDetector& operator=(const FallbackVoxelObjectDetector&) = delete;
+
+    std::string name() const override;
+    bool has_primary_onnx() const { return primary_ != nullptr && primary_->is_ready(); }
+    bool used_onnx() const { return used_onnx_.load(std::memory_order_relaxed); }
+    std::uint64_t onnx_hit_count() const { return onnx_hit_count_.load(std::memory_order_relaxed); }
+    std::uint64_t fallback_count() const { return fallback_count_.load(std::memory_order_relaxed); }
+
+    Result<VoxelDetectionResult> detect(const ImageView& pano_bgr,
+                                        const IslandMeta& meta) const override;
+
+private:
+    std::unique_ptr<OnnxVoxelObjectDetector> primary_;
+    ClassicalVoxelObjectDetector fallback_;
+    mutable std::atomic<bool> used_onnx_{false};
+    mutable std::atomic<std::uint64_t> onnx_hit_count_{0};
+    mutable std::atomic<std::uint64_t> fallback_count_{0};
+};
+
+// 工厂：仅当 model_path 为非空常规文件且 cb 非空时挂载 ONNX 主检测器，否则零开销直走经典几何检测。
+FallbackVoxelObjectDetector make_voxel_object_detector(
+    const std::filesystem::path& model_path,
+    OnnxVoxelObjectDetector::InferenceCallback cb = nullptr,
+    ClassicalDetectorConfig fallback_cfg = {});
 
 // 增量更新对象合并：
 // 1. 保留匹配旧对象的稳定 ID（不破坏 user_overrides.json 的 excluded_ids / type_overrides）；

@@ -87,29 +87,26 @@ internal fun executeReadManual(platform: CapabilityPlatform, args: JsonObject): 
 private fun loadManualSections(platform: CapabilityPlatform): List<Triple<String, String, String>> {
     val sections = mutableListOf<Triple<String, String, String>>()
     val piRoot = platform.piRootOrNull()
-    val externalDocs = listOfNotNull(
-        piRoot?.let { File(it, "docs/zh/user/manual.md") },
-        piRoot?.let { File(it, "docs/zh/user/setup-backends.md") },
-        piRoot?.let { File(it, "docs/zh/user/calibration-guide.md") },
-        piRoot?.let { File(it, "docs/setup-backends.md") },
-        piRoot?.let { File(it, "docs/calibration-guide.md") },
-        piRoot?.let { File(it, "README.md") },
-    ).filter { it.isFile }.distinctBy { it.nameWithoutExtension }
+    val docPaths = listOf(
+        "docs/zh/user/manual.md",
+        "docs/en/user/manual.md",
+        "docs/zh/user/setup-backends.md",
+        "docs/en/user/setup-backends.md",
+        "docs/zh/user/calibration-guide.md",
+        "docs/en/user/calibration-guide.md",
+    )
+    val externalDocs = (docPaths + "README.md")
+        .mapNotNull { rel -> piRoot?.let { File(it, rel) } }
+        .filter { it.isFile }
+        .distinctBy { it.nameWithoutExtension }
 
     for (doc in externalDocs) {
         val text = runCatching { doc.readText(Charsets.UTF_8) }.getOrNull().orEmpty()
         splitMarkdownSections(doc.nameWithoutExtension, text).forEach { sections += it }
     }
 
-    val assetDocs = listOf(
-        "docs/zh/user/manual.md",
-        "docs/zh/user/setup-backends.md",
-        "docs/zh/user/calibration-guide.md",
-        "docs/setup-backends.md",
-        "docs/calibration-guide.md",
-    )
-    val loadedAssetPrefixes = mutableSetOf<String>()
-    for (assetPath in assetDocs) {
+    val loadedAssetPrefixes = externalDocs.mapTo(mutableSetOf()) { it.nameWithoutExtension }
+    for (assetPath in docPaths) {
         val prefix = assetPath.substringAfterLast('/').substringBeforeLast('.')
         if (prefix in loadedAssetPrefixes) continue
         val text = platform.readBundledAssetText(assetPath) ?: continue

@@ -754,4 +754,99 @@ class CapabilityRegistryAndToolsTest {
         assertFalse(lines.joinToString("\n").contains("SuperSecretPass99"))
         assertFalse(lines.joinToString("\n").contains("XBGD1204"))
     }
+
+    @Test
+    fun `read_manual resolves zh and en user docs with graceful built-in fallback`() = runTest {
+        val tiers = setOf(PermissionTier.READ_ONLY)
+        val ctx = contextWith(tiers)
+
+        fun listSectionIds(): List<String> {
+            val res = executeReadManual(platform, buildJsonObject { })
+            assertTrue(res is CapabilityResult.Success)
+            return (res as CapabilityResult.Success).data["sections"]!!.jsonArray
+                .map { it.jsonObject["id"]!!.jsonPrimitive.content }
+        }
+
+        fun readSectionContent(section: String): String {
+            val res = executeReadManual(platform, buildJsonObject { put("section", section) })
+            assertTrue("Expected section '$section' to resolve, got $res", res is CapabilityResult.Success)
+            return (res as CapabilityResult.Success).data["content"]!!.jsonPrimitive.content
+        }
+
+        // 1) Missing docs fall back cleanly to built-in sections
+        assertEquals(
+            listOf("overview", "setup-backends", "permission-tiers", "calibration-guide", "troubleshooting"),
+            listSectionIds(),
+        )
+
+        // 2) Stale legacy docs/*.md paths are ignored
+        val staleBackends = File(piRoot, "docs/setup-backends.md").apply {
+            parentFile!!.mkdirs()
+            writeText("## Stale Backends\n\nLegacy path.", Charsets.UTF_8)
+        }
+        val staleCalib = File(piRoot, "docs/calibration-guide.md").apply {
+            writeText("## Stale Calibration\n\nLegacy path.", Charsets.UTF_8)
+        }
+        assertEquals(
+            listOf("overview", "setup-backends", "permission-tiers", "calibration-guide", "troubleshooting"),
+            listSectionIds(),
+        )
+        staleBackends.delete()
+        staleCalib.delete()
+
+        // 3) Localized docs/zh/user/*.md resolve and take precedence over docs/en/user/*.md
+        val zhManual = File(piRoot, "docs/zh/user/manual.md").apply {
+            parentFile!!.mkdirs()
+            writeText("## Zh Start\n\nZh manual body.", Charsets.UTF_8)
+        }
+        File(piRoot, "docs/en/user/manual.md").apply {
+            parentFile!!.mkdirs()
+            writeText("## En Start\n\nEn manual body.", Charsets.UTF_8)
+        }
+        val zhBackends = File(piRoot, "docs/zh/user/setup-backends.md").apply {
+            writeText("## Zh Backends\n\nShizuku zh guide.", Charsets.UTF_8)
+        }
+        val zhCalib = File(piRoot, "docs/zh/user/calibration-guide.md").apply {
+            writeText("## Zh Anchors\n\nAnchor zh guide.", Charsets.UTF_8)
+        }
+
+        assertEquals(
+            listOf("manual/zh-start", "setup-backends/zh-backends", "calibration-guide/zh-anchors"),
+            listSectionIds(),
+        )
+        assertTrue(readSectionContent("manual/zh-start").contains("Zh manual body."))
+        assertTrue(readSectionContent("setup-backends/zh-backends").contains("Shizuku zh guide."))
+        assertTrue(readSectionContent("calibration-guide/zh-anchors").contains("Anchor zh guide."))
+
+        // 3b) Bundled asset with same doc prefix is skipped when external piRoot doc is already loaded
+        every { platform.readBundledAssetText("docs/zh/user/manual.md") } returns "## Asset Zh\n\nDuplicate asset body."
+        assertEquals(
+            listOf("manual/zh-start", "setup-backends/zh-backends", "calibration-guide/zh-anchors"),
+            listSectionIds(),
+        )
+        every { platform.readBundledAssetText("docs/zh/user/manual.md") } returns null
+
+        // 4) Removing zh docs falls back cleanly to docs/en/user/*.md
+        assertTrue(zhManual.delete())
+        assertTrue(zhBackends.delete())
+        assertTrue(zhCalib.delete())
+        File(piRoot, "docs/en/user/setup-backends.md").writeText("## En Backends\n\nShizuku en guide.", Charsets.UTF_8)
+        File(piRoot, "docs/en/user/calibration-guide.md").writeText("## En Anchors\n\nAnchor en guide.", Charsets.UTF_8)
+
+        val enViaRegistry = registry.invokeTool(
+            name = "read_manual",
+            args = buildJsonObject { put("section", "manual/en-start") },
+            allowedTiers = tiers,
+            ctx = ctx,
+        )
+        assertTrue(enViaRegistry is CapabilityResult.Success)
+        assertTrue((enViaRegistry as CapabilityResult.Success).data["content"]!!.jsonPrimitive.content.contains("En manual body."))
+        assertTrue(readSectionContent("setup-backends/en-backends").contains("Shizuku en guide."))
+        assertTrue(readSectionContent("calibration-guide/en-anchors").contains("Anchor en guide."))
+
+        // 5) Bundled asset fallback also resolves docs/en/user/manual.md
+        File(piRoot, "docs").deleteRecursively()
+        every { platform.readBundledAssetText("docs/en/user/manual.md") } returns "## Asset En\n\nBundled manual body."
+        assertTrue(readSectionContent("manual/asset-en").contains("Bundled manual body."))
+    }
 }

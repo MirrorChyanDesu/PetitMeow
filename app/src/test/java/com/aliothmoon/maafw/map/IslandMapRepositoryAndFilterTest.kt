@@ -23,9 +23,11 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
@@ -531,6 +533,43 @@ class IslandMapRepositoryAndFilterTest {
         val rolled = repo.loadDailyProgress(id, expectedGameDay = "2026-12-07")
         assertEquals("2026-12-07", rolled.gameDay)
         assertTrue(rolled.completedIds.isEmpty())
+    }
+
+    @Test
+    fun `backupOverrides writes byte-identical snapshot without stray tmp files and returns null when absent`() {
+        val piRoot = tempFolder.newFolder("pi_backup_overrides")
+        val repo = IslandMapRepository(piRoot)
+        val id = "home_backup"
+
+        // Absent source file and unsafe island id both return null cleanly
+        assertNull(repo.backupOverrides(id))
+        assertNull(repo.backupOverrides("../escape"))
+
+        val dir = File(IslandMapRepository.islandsRoot(piRoot), id).apply { mkdirs() }
+        val src = File(dir, IslandMapRepository.FILE_USER_OVERRIDES)
+        val initialBytes = """{"schema_version":1,"revision":3,"island_id":"home_backup"}"""
+            .plus("\n")
+            .toByteArray(Charsets.UTF_8)
+        src.writeBytes(initialBytes)
+
+        val backup1 = repo.backupOverrides(id)
+        assertNotNull(backup1)
+        assertEquals(IslandMapRepository.FILE_OVERRIDES_BACKUP, backup1!!.name)
+        assertArrayEquals(initialBytes, backup1.readBytes())
+        val strayTmp1 = dir.listFiles().orEmpty().filter { ".tmp" in it.name }
+        assertTrue("Unexpected temp files after backup: $strayTmp1", strayTmp1.isEmpty())
+
+        // Subsequent backup atomically replaces existing backup with latest bytes
+        val updatedBytes = """{"schema_version":1,"revision":4,"island_id":"home_backup","excluded_ids":["t1"]}"""
+            .plus("\n")
+            .toByteArray(Charsets.UTF_8)
+        src.writeBytes(updatedBytes)
+
+        val backup2 = repo.backupOverrides(id)
+        assertNotNull(backup2)
+        assertArrayEquals(updatedBytes, backup2!!.readBytes())
+        val strayTmp2 = dir.listFiles().orEmpty().filter { ".tmp" in it.name }
+        assertTrue("Unexpected temp files after second backup: $strayTmp2", strayTmp2.isEmpty())
     }
 
     private fun assertSyntheticSolve(

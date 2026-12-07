@@ -23,6 +23,57 @@ double compute_iou(const FishDetection& a, const FishDetection& b) {
     return (denom > 1e-12) ? (inter / denom) : 0.0;
 }
 
+std::string resolve_multiclass_label(int class_id, const std::vector<std::string>& labels) {
+    if (!labels.empty()) {
+        if (class_id >= 0 && static_cast<std::size_t>(class_id) < labels.size()) {
+            return labels[static_cast<std::size_t>(class_id)];
+        }
+        return "class_" + std::to_string(class_id);
+    }
+    if (class_id >= 0 && static_cast<std::size_t>(class_id) < kDefaultMultiClassLabels.size()) {
+        return std::string(kDefaultMultiClassLabels[static_cast<std::size_t>(class_id)]);
+    }
+    return "class_" + std::to_string(class_id);
+}
+
+std::vector<int> nms_boxes_per_class(const std::vector<FishDetection>& boxes, double iou_threshold) {
+    std::vector<int> order(boxes.size());
+    std::iota(order.begin(), order.end(), 0);
+    std::sort(order.begin(), order.end(), [&](int a, int b) {
+        const auto& ba = boxes[static_cast<std::size_t>(a)];
+        const auto& bb = boxes[static_cast<std::size_t>(b)];
+        if (ba.score != bb.score) return ba.score > bb.score;
+        if (ba.class_id != bb.class_id) return ba.class_id < bb.class_id;
+        if (ba.x1 != bb.x1) return ba.x1 < bb.x1;
+        return ba.y1 < bb.y1;
+    });
+
+    std::vector<int> keep;
+    std::vector<std::uint8_t> suppressed(boxes.size(), 0);
+    for (std::size_t i = 0; i < order.size(); ++i) {
+        const int idx = order[i];
+        if (suppressed[static_cast<std::size_t>(idx)] != 0) {
+            continue;
+        }
+        keep.push_back(idx);
+        for (std::size_t j = i + 1; j < order.size(); ++j) {
+            const int other = order[j];
+            if (suppressed[static_cast<std::size_t>(other)] != 0) {
+                continue;
+            }
+            if (boxes[static_cast<std::size_t>(idx)].class_id !=
+                boxes[static_cast<std::size_t>(other)].class_id) {
+                continue;
+            }
+            if (compute_iou(boxes[static_cast<std::size_t>(idx)],
+                            boxes[static_cast<std::size_t>(other)]) > iou_threshold) {
+                suppressed[static_cast<std::size_t>(other)] = 1;
+            }
+        }
+    }
+    return keep;
+}
+
 } // namespace
 
 std::vector<float> preprocess_fish_letterbox(const ImageView& bgr,
@@ -204,6 +255,143 @@ std::vector<FishDetection> decode_yolo_fish_output(const RawYoloTensor& tensor,
         if (d.x2 > d.x1 && d.y2 > d.y1) {
             out.push_back(d);
         }
+    }
+    return out;
+}
+
+std::vector<MultiClassDetection> decode_multiclass_yolo_output(
+    const RawYoloTensor& tensor,
+    const LetterboxInfo& info,
+    double score_thresh,
+    double iou_thresh,
+    const std::vector<std::string>& labels,
+    const std::vector<int>& allowed_classes) {
+    std::vector<MultiClassDetection> out;
+    if (tensor.dim0 < 1 || tensor.dim1 <= 0 || tensor.dim2 <= 0 ||
+        !std::isfinite(info.scale) || info.scale <= 1e-9 ||
+        info.src_w <= 0 || info.src_h <= 0) {
+        return out;
+    }
+    const auto needed = static_cast<std::size_t>(tensor.dim1) * static_cast<std::size_t>(tensor.dim2);
+    if (tensor.data.size() < needed) {
+        return out;
+    }
+
+    auto class_allowed = [&](int cls) -> bool {
+        if (cls < 0) return false;
+        if (allowed_classes.empty()) return true;
+        return std::find(allowed_classes.begin(), allowed_classes.end(), cls) != allowed_classes.end();
+    };
+
+    auto unpad_to_rect = [&](double x1, double y1, double x2, double y2) -> Rect {
+        const double ux1 = std::clamp((x1 - info.pad_x) / info.scale, 0.0, static_cast<double>(info.src_w));
+        const double uy1 = std::clamp((y1 - info.pad_y) / info.scale, 0.0, static_cast<double>(info.src_h));
+        const double ux2 = std::clamp((x2 - info.pad_x) / info.scale, 0.0, static_cast<double>(info.src_w));
+        const double uy2 = std::clamp((y2 - info.pad_y) / info.scale, 0.0, static_cast<double>(info.src_h));
+        const int rx1 = static_cast<int>(std::lround(ux1));
+        const int ry1 = static_cast<int>(std::lround(uy1));
+        const int rx2 = static_cast<int>(std::lround(ux2));
+        const int ry2 = static_cast<int>(std::lround(uy2));
+        return Rect{rx1, ry1, rx2 - rx1, ry2 - ry1};
+    };
+
+    const int expected_cols = labels.empty() ? -1 : (4 + static_cast<int>(labels.size()));
+    const bool prefer_ultralytics_cf =
+        (expected_cols >= 5 && tensor.dim1 == expected_cols && expected_cols != 6);
+    std::vector<FishDetection> raw_candidates;
+    if (tensor.dim2 == 6 && !prefer_ultralytics_cf) {
+        // 情况 1：End-to-end 输出 (1, N, 6) = [x1, y1, x2, y2, score, cls]。
+        for (int i = 0; i < tensor.dim1; ++i) {
+            const float* row = tensor.data.data() + static_cast<std::size_t>(i) * 6u;
+            const double x1 = static_cast<double>(row[0]);
+            const double y1 = static_cast<double>(row[1]);
+            const double x2 = static_cast<double>(row[2]);
+            const double y2 = static_cast<double>(row[3]);
+            const double sc = static_cast<double>(row[4]);
+            const double raw_cls = static_cast<double>(row[5]);
+            // 先限制 raw_cls 范围再 lround，防止损坏张量（如 1e20f）触发域溢出。
+            if (!std::isfinite(x1) || !std::isfinite(y1) || !std::isfinite(x2) ||
+                !std::isfinite(y2) || !std::isfinite(sc) || !std::isfinite(raw_cls) ||
+                raw_cls < -0.5 || raw_cls > 1e6) {
+                continue;
+            }
+            const int cls = static_cast<int>(std::lround(raw_cls));
+            if (sc < score_thresh || !class_allowed(cls) || x2 <= x1 || y2 <= y1) {
+                continue;
+            }
+            raw_candidates.push_back({x1, y1, x2, y2, sc, cls});
+        }
+    } else {
+        // 情况 2：标准 Ultralytics 输出 (1, 4+C, N) 或 (1, N, 4+C) = [cx, cy, bw, bh, cls...]。
+        // 若调用方传入了 labels，优先按 4 + labels.size() 消歧小批量 N <= 4+C（含 N=6）的张量。
+        bool channels_first = false;
+        if (expected_cols >= 5 && tensor.dim1 == expected_cols && tensor.dim2 != expected_cols) {
+            channels_first = true;
+        } else if (expected_cols >= 5 && tensor.dim2 == expected_cols && tensor.dim1 != expected_cols) {
+            channels_first = false;
+        } else {
+            channels_first = (tensor.dim1 >= 5 && tensor.dim1 <= 128) &&
+                             (tensor.dim2 > tensor.dim1 || tensor.dim2 < 5);
+        }
+        const int num_rows = channels_first ? tensor.dim2 : tensor.dim1;
+        const int num_cols = channels_first ? tensor.dim1 : tensor.dim2;
+        if (num_cols < 5) {
+            return out;
+        }
+
+        auto at = [&](int r, int c) -> float {
+            if (channels_first) {
+                return tensor.data[static_cast<std::size_t>(c) * static_cast<std::size_t>(tensor.dim2) +
+                                   static_cast<std::size_t>(r)];
+            }
+            return tensor.data[static_cast<std::size_t>(r) * static_cast<std::size_t>(tensor.dim2) +
+                               static_cast<std::size_t>(c)];
+        };
+
+        for (int r = 0; r < num_rows; ++r) {
+            int best_cls = -1;
+            double best_sc = -1.0;
+            for (int c = 4; c < num_cols; ++c) {
+                const double sc = static_cast<double>(at(r, c));
+                if (std::isfinite(sc) && sc > best_sc) {
+                    best_sc = sc;
+                    best_cls = c - 4;
+                }
+            }
+            if (best_cls < 0 || best_sc < score_thresh || !class_allowed(best_cls)) {
+                continue;
+            }
+            const double cx = static_cast<double>(at(r, 0));
+            const double cy = static_cast<double>(at(r, 1));
+            const double bw = static_cast<double>(at(r, 2));
+            const double bh = static_cast<double>(at(r, 3));
+            if (!std::isfinite(cx) || !std::isfinite(cy) || !std::isfinite(bw) ||
+                !std::isfinite(bh) || bw <= 0.0 || bh <= 0.0) {
+                continue;
+            }
+            raw_candidates.push_back({cx - bw * 0.5, cy - bh * 0.5, cx + bw * 0.5, cy + bh * 0.5,
+                                      best_sc, best_cls});
+        }
+    }
+
+    if (raw_candidates.empty()) {
+        return out;
+    }
+
+    const auto kept = nms_boxes_per_class(raw_candidates, iou_thresh);
+    out.reserve(kept.size());
+    for (int idx : kept) {
+        const FishDetection& c = raw_candidates[static_cast<std::size_t>(idx)];
+        const Rect box = unpad_to_rect(c.x1, c.y1, c.x2, c.y2);
+        if (box.empty()) {
+            continue;
+        }
+        MultiClassDetection det{};
+        det.class_id = c.class_id;
+        det.label = resolve_multiclass_label(c.class_id, labels);
+        det.box = box;
+        det.score = static_cast<float>(c.score);
+        out.push_back(std::move(det));
     }
     return out;
 }

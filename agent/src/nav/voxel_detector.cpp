@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <limits>
 #include <set>
+#include <system_error>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -893,6 +894,18 @@ Result<VoxelDetectionResult> OnnxVoxelObjectDetector::detect(const ImageView& pa
         return Result<VoxelDetectionResult>::failure(raw.error);
     }
 
+    const bool has_mask_payload =
+        !raw.value.semantic_mask.empty() || raw.value.mask_w != 0 || raw.value.mask_h != 0;
+    if (has_mask_payload) {
+        if (raw.value.mask_w <= 0 || raw.value.mask_h <= 0 ||
+            raw.value.semantic_mask.size() !=
+                static_cast<std::size_t>(raw.value.mask_w) *
+                    static_cast<std::size_t>(raw.value.mask_h)) {
+            return Result<VoxelDetectionResult>::failure(
+                "OnnxVoxelObjectDetector: semantic_mask 尺寸与 mask_w*mask_h 不匹配");
+        }
+    }
+
     const double tile_px = (meta.tile_size_px > 4.0) ? meta.tile_size_px : 32.0;
     VoxelDetectionResult out{};
     const int gw = (raw.value.mask_w > 0)
@@ -960,6 +973,86 @@ Result<VoxelDetectionResult> OnnxVoxelObjectDetector::detect(const ImageView& pa
     }
 
     return Result<VoxelDetectionResult>::success(std::move(out));
+}
+
+FallbackVoxelObjectDetector::FallbackVoxelObjectDetector(
+    std::unique_ptr<OnnxVoxelObjectDetector> primary,
+    ClassicalDetectorConfig fallback_cfg)
+    : primary_(std::move(primary)), fallback_(fallback_cfg) {}
+
+FallbackVoxelObjectDetector::FallbackVoxelObjectDetector(
+    FallbackVoxelObjectDetector&& other) noexcept
+    : primary_(std::move(other.primary_)),
+      fallback_(other.fallback_),
+      used_onnx_(other.used_onnx_.load(std::memory_order_relaxed)),
+      onnx_hit_count_(other.onnx_hit_count_.load(std::memory_order_relaxed)),
+      fallback_count_(other.fallback_count_.load(std::memory_order_relaxed)) {}
+
+FallbackVoxelObjectDetector& FallbackVoxelObjectDetector::operator=(
+    FallbackVoxelObjectDetector&& other) noexcept {
+    if (this != &other) {
+        primary_ = std::move(other.primary_);
+        fallback_ = other.fallback_;
+        used_onnx_.store(other.used_onnx_.load(std::memory_order_relaxed),
+                         std::memory_order_relaxed);
+        onnx_hit_count_.store(other.onnx_hit_count_.load(std::memory_order_relaxed),
+                              std::memory_order_relaxed);
+        fallback_count_.store(other.fallback_count_.load(std::memory_order_relaxed),
+                              std::memory_order_relaxed);
+    }
+    return *this;
+}
+
+std::string FallbackVoxelObjectDetector::name() const {
+    return has_primary_onnx() ? "onnx_voxel_v2+classical_fallback" : fallback_.name();
+}
+
+Result<VoxelDetectionResult> FallbackVoxelObjectDetector::detect(const ImageView& pano_bgr,
+                                                                 const IslandMeta& meta) const {
+    if (primary_ != nullptr && primary_->is_ready()) {
+        try {
+            auto res = primary_->detect(pano_bgr, meta);
+            if (res.ok()) {
+                const auto& g = res.value.grid;
+                const bool grid_ok =
+                    g.width > 0 && g.height > 0 &&
+                    g.cells.size() ==
+                        static_cast<std::size_t>(g.width) * static_cast<std::size_t>(g.height);
+                const bool has_non_walkable =
+                    grid_ok &&
+                    std::any_of(g.cells.begin(), g.cells.end(), [](std::uint8_t c) {
+                        return c != static_cast<std::uint8_t>(GridCellKind::Walkable);
+                    });
+                if (grid_ok && (!res.value.objects.empty() || has_non_walkable)) {
+                    used_onnx_.store(true, std::memory_order_relaxed);
+                    onnx_hit_count_.fetch_add(1, std::memory_order_relaxed);
+                    return res;
+                }
+            }
+        } catch (...) {
+            // 主 ONNX 回调抛异常时透明回退经典几何检测，避免中断岛图构建。
+        }
+    }
+    used_onnx_.store(false, std::memory_order_relaxed);
+    fallback_count_.fetch_add(1, std::memory_order_relaxed);
+    return fallback_.detect(pano_bgr, meta);
+}
+
+FallbackVoxelObjectDetector make_voxel_object_detector(
+    const std::filesystem::path& model_path,
+    OnnxVoxelObjectDetector::InferenceCallback cb,
+    ClassicalDetectorConfig fallback_cfg) {
+    if (!model_path.empty() && static_cast<bool>(cb)) {
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(model_path, ec) && !ec) {
+            const auto sz = std::filesystem::file_size(model_path, ec);
+            if (!ec && sz > 0) {
+                return FallbackVoxelObjectDetector(
+                    std::make_unique<OnnxVoxelObjectDetector>(std::move(cb)), fallback_cfg);
+            }
+        }
+    }
+    return FallbackVoxelObjectDetector(nullptr, fallback_cfg);
 }
 
 std::vector<MapObject> merge_incremental_objects(const std::vector<MapObject>& prev_objects,

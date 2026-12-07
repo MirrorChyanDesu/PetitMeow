@@ -42,10 +42,27 @@ std::int32_t inference_ep_to_maa_value(InferenceEp ep);
 // 消除 HUD 控件引起的鱼影假阳性。
 void mask_hud_for_fish_detect(Image& bgr_frame, const CoordMapper& mapper);
 
+// 解析 MaaFramework NeuralNetworkDetect 返回的 detail_json（保留全部允许类别及标签）。
+std::vector<MultiClassDetection> parse_maa_multiclass_detect_detail(
+    std::string_view detail_json,
+    const std::vector<std::string>& labels = {},
+    const std::vector<int>& allowed_class_ids = {},
+    double conf_threshold = 0.0);
+
 // 解析 MaaFramework NeuralNetworkDetect 返回的 detail_json（支持 all / filtered 数组）。
 std::vector<FishDetection> parse_maa_nn_detect_detail(std::string_view detail_json,
                                                       double conf_threshold = 0.38,
                                                       int fish_class_id = 0);
+
+// 构造多类别 NeuralNetworkDetect 的 direct reco_param JSON。
+// labels 为空时回退 kDefaultMultiClassLabels；ep != Auto 时附带 "inference_ep" 提示字段。
+std::string build_maa_multiclass_detect_param(
+    std::string_view model_rel_path,
+    const std::vector<std::string>& labels,
+    const std::vector<int>& expected_class_ids,
+    double threshold,
+    const Rect& roi,
+    InferenceEp ep = InferenceEp::Auto);
 
 // 构造 NeuralNetworkDetect 的 direct reco_param JSON（向后兼容默认参数 ep = Auto）。
 // 注：MaaFramework v5.16.1 的 EP 在 MaaResourceSetOption(MaaResOption_InferenceExecutionProvider) 设置；
@@ -55,6 +72,16 @@ std::string build_maa_nn_detect_param(const Rect& roi,
                                       double conf_threshold = 0.38,
                                       int expected_class = 0,
                                       InferenceEp ep = InferenceEp::Auto);
+
+// 轻量 ONNX 文件描述符检查（零 protobuf 依赖，仅返回 basename，绝不暴露绝对路径）。
+struct OnnxModelDescriptor {
+    bool exists = false;
+    std::uint64_t size_bytes = 0;
+    bool has_magic_ok = false;
+    std::string filename;
+};
+
+OnnxModelDescriptor inspect_onnx_model_descriptor(const std::filesystem::path& model_path);
 
 // 轻量 libonnxruntime.so 运行时探测（POSIX/Android dlopen + OrtGetApiBase）：
 // 仅访问 OrtApiBase 头部 2 个自 ORT 1.0 起冻结的槽位 (GetApi / GetVersionString)，

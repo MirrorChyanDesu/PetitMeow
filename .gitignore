@@ -89,6 +89,7 @@ compile_commands.json
 *.py[cod]
 *$py.class
 /.venv/
+/.venv-ml/
 /venv/
 **/.pytest_cache/
 **/.mypy_cache/

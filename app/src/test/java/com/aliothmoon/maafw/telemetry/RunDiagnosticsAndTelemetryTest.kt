@@ -13,6 +13,7 @@ import com.aliothmoon.maafw.runner.ParsedMetricPayload
 import com.aliothmoon.maafw.runner.RunLogComposer
 import com.aliothmoon.maafw.runner.RunLogContext
 import com.aliothmoon.maafw.runner.RunLogKind
+import com.aliothmoon.maafw.runner.RunPlan
 import com.aliothmoon.maafw.runner.RunnerEvent
 import com.aliothmoon.maafw.runner.RunnerEventEnvelope
 import com.aliothmoon.maafw.runner.SlidingFpsTracker
@@ -27,6 +28,7 @@ import com.aliothmoon.maafw.service.ThermalSnapshot
 import com.aliothmoon.maafw.settings.AppSettings
 import com.aliothmoon.maafw.settings.FakeAppSettingsGateway
 import com.aliothmoon.maafw.update.UpdateChannel
+import io.mockk.mockk
 import io.sentry.Attachment
 import io.sentry.Breadcrumb
 import io.sentry.Hint
@@ -34,6 +36,7 @@ import io.sentry.ISpan
 import io.sentry.NoOpSpan
 import io.sentry.SentryEvent
 import io.sentry.SentryLogLevel
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,6 +53,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
 import kotlin.io.path.createTempDirectory
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -653,4 +658,63 @@ class RunDiagnosticsAndTelemetryTest {
         assertFalse(phase.contains("MWDX777"))
         assertEquals(TelemetryScrubber.REDACTED_CODE, scrubbed.getExtra("option.redeem_code"))
     }
+
+    @Test
+    fun `telemetry controller dispatches apply and begin work on injected ioDispatcher`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val pending = ArrayDeque<Runnable>()
+            val dispatchCount = AtomicInteger(0)
+            val countingIo = object : CoroutineDispatcher() {
+                override fun dispatch(context: CoroutineContext, block: Runnable) {
+                    dispatchCount.incrementAndGet()
+                    pending.addLast(block)
+                }
+            }
+            fun drainIo() {
+                while (pending.isNotEmpty()) {
+                    pending.removeFirst().run()
+                }
+            }
+            val secretCalls = AtomicInteger(0)
+            val tagCalls = AtomicInteger(0)
+            val settings = FakeAppSettingsGateway().apply {
+                loaded.value = true
+                telemetryEnabled.value = false
+            }
+            val controller = TelemetryController(
+                projectState = MutableStateFlow<ProjectState>(sampleProject()),
+                settings = settings,
+                runnerEvents = MutableSharedFlow(),
+                scope = backgroundScope,
+                secrets = {
+                    secretCalls.incrementAndGet()
+                    listOf("DynSecret")
+                },
+                runtime = CapturingRuntime(),
+                logSources = { emptyList() },
+                crashDir = { File(tempRoot, "log/crash") },
+                collectRunTags = {
+                    tagCalls.incrementAndGet()
+                    mapOf("backend" to "shizuku")
+                },
+                ioDispatcher = countingIo,
+            )
+            controller.setup()
+            assertEquals(0, dispatchCount.get())
+
+            // apply() schedules secret loading via injected ioDispatcher
+            settings.setTelemetryEnabled(true)
+            assertEquals(1, dispatchCount.get())
+            assertEquals(0, secretCalls.get())
+            drainIo()
+            assertEquals(1, secretCalls.get())
+
+            // begin() schedules secret + run-tag loading via injected ioDispatcher
+            controller.begin("run-io-check", mockk<RunPlan>(relaxed = true))
+            assertEquals(2, dispatchCount.get())
+            assertEquals(0, tagCalls.get())
+            drainIo()
+            assertEquals(2, secretCalls.get())
+            assertEquals(1, tagCalls.get())
+        }
 }

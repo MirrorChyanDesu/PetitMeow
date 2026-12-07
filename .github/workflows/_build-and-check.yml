@@ -110,7 +110,7 @@ jobs:
         run: python3 scripts/check_i18n_strings.py
 
       - name: 运行 CI 版本、MCP 代理与视觉基准辅助脚本单测
-        run: python3 -m unittest scripts/test_ci_preview_version.py scripts/mcp/test_petitmeow_mcp_proxy.py scripts/test_vision_benchmark.py
+        run: python3 -m unittest scripts/test_ci_preview_version.py scripts/mcp/test_petitmeow_mcp_proxy.py scripts/test_vision_benchmark.py scripts/test_m5_ml_scripts.py
 
       - name: 校验文本文件 UTF-8 无 BOM
         run: |

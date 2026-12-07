@@ -8,6 +8,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 #include "petit/exploration_vision.hpp"
@@ -19,6 +20,7 @@
 #include "petit/nav/route_planner.hpp"
 #include "petit/nav/voxel_detector.hpp"
 #include "petit/png_loader.hpp"
+#include "petit/resource_resolver.hpp"
 #include "petit/virtual_joystick.hpp"
 #include "../task_internal.hpp"
 
@@ -34,6 +36,19 @@ std::optional<Rect> player_mask_from_hit(const std::optional<PlayerArrowHit>& hi
     }
     const Rect& b = hit->bbox_px;
     return Rect{b.x - 56, b.y - 56, b.w + 112, b.h + 84}.clamped(w, h);
+}
+
+std::filesystem::path resolve_optional_voxel_model(const ResourceResolver* resolver) {
+    if (resolver == nullptr) {
+        return {};
+    }
+    if (auto p = resolver->resolve_model("detect/nav/voxel_n.onnx"); p.has_value()) {
+        return *p;
+    }
+    if (auto p = resolver->resolve_model("nav/voxel_n.onnx"); p.has_value()) {
+        return *p;
+    }
+    return {};
 }
 
 // 蛇形拖扫 grid_rows x grid_cols 瓦片（假定初始位于中心格 (cols/2, rows/2)）。
@@ -549,7 +564,7 @@ bool run_island_map_init(TaskContext& ctx, const nav::IslandMapInitConfig& cfg) 
     meta.h_rect = scfg.h_rect;
     meta.updated_at = current_epoch_sec();
 
-    ClassicalVoxelObjectDetector detector;
+    const auto detector = make_voxel_object_detector(resolve_optional_voxel_model(ctx.resolver));
     auto det_res = detector.detect(stitch_res.value.panorama_bgr.view(), meta);
     if (!det_res.ok()) {
         detail::emit_err(ctx, "体素对象检测失败：" + det_res.error);
@@ -720,7 +735,7 @@ bool run_island_map_update(TaskContext& ctx, const nav::IslandMapUpdateConfig& c
     }
     meta.updated_at = current_epoch_sec();
 
-    ClassicalVoxelObjectDetector detector;
+    const auto detector = make_voxel_object_detector(resolve_optional_voxel_model(ctx.resolver));
     auto det_res = detector.detect(aligned_pano.view(), meta);
     if (!det_res.ok()) {
         detail::emit_err(ctx, "增量对象检测失败：" + det_res.error);
@@ -1249,7 +1264,11 @@ std::string nav_probe_detect_json(const ImageView& img, const std::string& mode)
         meta.tile_size_px = 32.0;
         meta.pano_w = img.width();
         meta.pano_h = img.height();
-        ClassicalVoxelObjectDetector det;
+        std::error_code cwd_ec;
+        const auto cwd = std::filesystem::current_path(cwd_ec);
+        const auto env_resolver = ResourceResolver::from_environment(
+            cwd_ec ? std::filesystem::path(".") : cwd);
+        const auto det = make_voxel_object_detector(resolve_optional_voxel_model(&env_resolver));
         const auto r = det.detect(img, meta);
         if (r.ok()) {
             JsonValue oarr = JsonValue::array();

@@ -1,8 +1,11 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include "petit/coord_mapper.hpp"
@@ -27,6 +30,50 @@ struct RawYoloTensor {
     int dim1 = 0;
     int dim2 = 0;
     std::vector<float> data;
+};
+
+// M5 9 类统一检测标签（索引 0..2 与旧 3 类 fish_n_640.onnx 完全兼容）。
+inline constexpr std::array<std::string_view, 9> kDefaultMultiClassLabels = {
+    "fish",
+    "bobber_idle",
+    "bobber_bite",
+    "coral",
+    "shell",
+    "bug",
+    "tree_plain",
+    "tree_fruit",
+    "building",
+};
+
+inline constexpr std::array<std::string_view, 3> kLegacyFishLabels = {
+    "fishA",
+    "yupiao",
+    "yupiao2",
+};
+
+inline std::vector<std::string> default_multiclass_label_list() {
+    std::vector<std::string> out;
+    out.reserve(kDefaultMultiClassLabels.size());
+    for (std::string_view sv : kDefaultMultiClassLabels) {
+        out.emplace_back(sv);
+    }
+    return out;
+}
+
+inline std::vector<std::string> legacy_fish_label_list() {
+    std::vector<std::string> out;
+    out.reserve(kLegacyFishLabels.size());
+    for (std::string_view sv : kLegacyFishLabels) {
+        out.emplace_back(sv);
+    }
+    return out;
+}
+
+struct MultiClassDetection {
+    int class_id = -1;
+    std::string label;
+    Rect box{};
+    float score = 0.0f;
 };
 
 struct FishDetection {
@@ -81,6 +128,17 @@ std::vector<FishDetection> decode_yolo_fish_output(const RawYoloTensor& tensor,
                                                    double conf_threshold = 0.38,
                                                    double nms_iou = 0.45,
                                                    int fish_class_id = 0);
+
+// 解码多类别 YOLOv8/v11 输出：支持 (1, N, 6) end2end、(1, 4+C, N) 与 (1, N, 4+C) 布局，
+// 按类别隔离执行 NMS（class-aware NMS），可选 allowed_classes 过滤并逆映射回原图坐标。
+// labels 为空时默认按 kDefaultMultiClassLabels 映射，越界索引回退为 "class_<id>"。
+std::vector<MultiClassDetection> decode_multiclass_yolo_output(
+    const RawYoloTensor& tensor,
+    const LetterboxInfo& info,
+    double score_thresh = 0.38,
+    double iou_thresh = 0.45,
+    const std::vector<std::string>& labels = {},
+    const std::vector<int>& allowed_classes = {});
 
 std::vector<int> nms_boxes(const std::vector<FishDetection>& boxes, double iou_threshold);
 

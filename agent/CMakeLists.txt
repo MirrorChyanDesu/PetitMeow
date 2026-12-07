@@ -136,6 +136,7 @@ if (PETIT_BUILD_TESTS)
         tests/test_v3_vision.cpp
         tests/test_v3_nav.cpp
         tests/test_v4_nav_migration.cpp
+        tests/test_v5_multiclass_nn.cpp
     )
     target_link_libraries(petit_agent_tests PRIVATE petit_core)
     target_include_directories(petit_agent_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)

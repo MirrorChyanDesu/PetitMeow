@@ -1,0 +1,103 @@
+{
+  "schema_version": 1,
+  "input_size": 640,
+  "letterbox_pad_value": 114,
+  "ref_resolution": [1280, 720],
+  "apk_budget_bytes": 73400320,
+  "target_model_raw_max_bytes": 6291456,
+  "target_model_zip_max_bytes": 5242880,
+  "baseline": {
+    "apk_bytes": 70791959,
+    "model_path": "resource/model/detect/fishing/fish_n_640.onnx",
+    "model_raw_bytes": 9795159,
+    "model_zip_bytes": 8517513
+  },
+  "hud_mask_boxes_720": [
+    [0, 405, 391, 315],
+    [960, 520, 320, 200]
+  ],
+  "uid_mask_rect": {
+    "ref_width": 1280,
+    "ref_height": 720,
+    "x": 1010,
+    "y": 675,
+    "width": 270,
+    "height": 45,
+    "box_720": [1010, 675, 270, 45],
+    "x_ratio": 0.7890625,
+    "y_ratio": 0.9375,
+    "fill_rgb": [0, 0, 0]
+  },
+  "legacy_labels": [
+    "fishA",
+    "yupiao",
+    "yupiao2"
+  ],
+  "labels": [
+    "fish",
+    "bobber_idle",
+    "bobber_bite",
+    "coral",
+    "shell",
+    "bug",
+    "tree_plain",
+    "tree_fruit",
+    "building"
+  ],
+  "classes": [
+    {
+      "id": 0,
+      "name": "fish",
+      "legacy_name": "fishA",
+      "source": "water_vision"
+    },
+    {
+      "id": 1,
+      "name": "bobber_idle",
+      "legacy_name": "yupiao",
+      "source": "water_vision"
+    },
+    {
+      "id": 2,
+      "name": "bobber_bite",
+      "legacy_name": "yupiao2",
+      "source": "water_vision"
+    },
+    {
+      "id": 3,
+      "name": "coral",
+      "legacy_name": null,
+      "source": "beach_collectible"
+    },
+    {
+      "id": 4,
+      "name": "shell",
+      "legacy_name": null,
+      "source": "beach_collectible"
+    },
+    {
+      "id": 5,
+      "name": "bug",
+      "legacy_name": null,
+      "source": "exploration"
+    },
+    {
+      "id": 6,
+      "name": "tree_plain",
+      "legacy_name": null,
+      "source": "nav_voxel"
+    },
+    {
+      "id": 7,
+      "name": "tree_fruit",
+      "legacy_name": null,
+      "source": "nav_voxel"
+    },
+    {
+      "id": 8,
+      "name": "building",
+      "legacy_name": null,
+      "source": "nav_voxel"
+    }
+  ]
+}

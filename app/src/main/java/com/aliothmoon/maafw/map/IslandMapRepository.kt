@@ -136,21 +136,17 @@ class IslandMapRepository(
     /** Writes an atomic snapshot of existing `user_overrides.json` before automated MCP mutation. */
     fun backupOverrides(islandId: String): File? {
         val dir = islandDirOrNull(islandId) ?: return null
-        val src = File(dir, FILE_USER_OVERRIDES)
-        if (!src.isFile) return null
-        val dst = File(dir, FILE_OVERRIDES_BACKUP)
-        return runCatching {
-            val tmp = File(dir, "$FILE_OVERRIDES_BACKUP.tmp.${UUID.randomUUID()}")
-            tmp.writeBytes(src.readBytes())
-            try {
-                Files.move(tmp.toPath(), dst.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(tmp.toPath(), dst.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            }
-            dst
-        }.onFailure {
-            Timber.w(it, "Failed to back up %s for island %s", FILE_USER_OVERRIDES, islandId)
-        }.getOrNull()
+        synchronized(saveLock) {
+            val src = File(dir, FILE_USER_OVERRIDES)
+            if (!src.isFile) return null
+            val dst = File(dir, FILE_OVERRIDES_BACKUP)
+            return runCatching {
+                atomicWriteBytes(dst, src.readBytes())
+                dst
+            }.onFailure {
+                Timber.w(it, "Failed to back up %s for island %s", FILE_USER_OVERRIDES, islandId)
+            }.getOrNull()
+        }
     }
 
     fun loadCalibration(islandId: String): IslandNavCalibration? {
