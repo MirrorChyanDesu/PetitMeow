@@ -28,15 +28,16 @@ struct ThermalState {
 };
 
 // 读取 PETIT_THERMAL_STATE_FILE 并输出动态帧率与停机建议。
-// 遵循共享契约 #5：>=44°C throttle (fps_scale=0.5)，>=47°C pause。
+// 遵循 Decision 5：>=44°C throttle (fps_scale=0.5)，>=47°C pause，<=41.5°C recover。
 class ThermalPolicy {
 public:
     static constexpr double kFpsIdle = 2.5;
     static constexpr double kFpsDialogue = 2.5;
-    static constexpr double kFpsWaitBite = 9.0;
-    static constexpr double kFpsReel = 18.0;
+    static constexpr double kFpsWaitBite = 18.0;
+    static constexpr double kFpsReel = 26.0;
     static constexpr double kThrottleTempC = 44.0;
     static constexpr double kPauseTempC = 47.0;
+    static constexpr double kRecoverTempC = 41.5;
 
     explicit ThermalPolicy(std::filesystem::path state_file = {},
                            double refresh_interval_s = 1.0);

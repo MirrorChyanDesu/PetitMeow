@@ -35,7 +35,7 @@
 <!-- 如实勾选已执行的检查，未执行的请保持未勾选并在下方注明原因，切勿省略或伪造结果。/ Check only what you actually ran; list unexecuted checks honestly below. -->
 
 - [ ] `python scripts/check_i18n_strings.py`（中英字符串与中文字面量白名单）
-- [ ] `python -m unittest scripts/test_ci_preview_version.py scripts/mcp/test_petitmeow_mcp_proxy.py`
+- [ ] `python -m unittest scripts/test_ci_preview_version.py scripts/mcp/test_petitmeow_mcp_proxy.py scripts/test_vision_benchmark.py`
 - [ ] `pwsh -NoProfile -File scripts/build-resource-pack.ps1 -VerifyOnly`（完整版 + `-NoModels` 精简版）
 - [ ] `pwsh -NoProfile -File scripts/build-agent.ps1 -HostOnly`（C++20 `ctest`）
 - [ ] `pwsh -NoProfile -File scripts/build-agent.ps1`（NDK 29 `arm64-v8a` `libpetit_agent.so`，`PT_LOAD` `0x4000` 16KB 页对齐）
@@ -58,7 +58,7 @@
 
 - [ ] **纯视觉与外部触控 / Pure Vision & Touch**：无进程内存读写、注入或网络封包修改；无自动付费/抽卡/登出操作。
 - [ ] **隐私与密钥 / Privacy & Secrets**：未提交任何密钥、令牌、API Key、真实玩家 UID、个人绝对路径或未脱敏游戏截图；敏感配置已排除出云备份与换机迁移。
-- [ ] **零静默联网 / No Silent Network Calls**：未新增默认开启的遥测或未登记外链（`interface.json` 严格遵守 URL 白名单）。
+- [ ] **零静默联网 / No Silent Network Calls**：未新增默认开启的遥测或未登记外链（`interface.json` 严格遵守 URL 白名单；遥测主开关 `telemetryEnabled` 与二次截图开关 `telemetryAttachScreenshots` 均保持默认关闭）。
 - [ ] **编码与换行 / Encoding & EOL**：所有修改文本文件均为 **UTF-8 无 BOM**；hash 校验文件与 Markdown 保持 LF；Windows 脚本仅使用 `pwsh`（PowerShell 7+）。
 - [ ] **中英双语同步 / Bilingual Parity**：`app/` 新增界面文案已同步 `values/` 与 `values-en/`（无未登记硬编码中文）；面向用户的文档已同步中英对照（根目录 `*.md` / `*.en.md`，`docs/zh/...` 与 `docs/en/...`）。
 - [ ] **许可与三副本一致 / Licensing**：如变更模型或第三方依赖，已同步更新 `resource/manifest.json` SHA-256 及三副本 LF `THIRD_PARTY_NOTICES.md`；提交内容兼容 `AGPL-3.0-only`。

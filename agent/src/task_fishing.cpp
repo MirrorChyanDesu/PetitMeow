@@ -3,10 +3,57 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+
+#include "petit/json_lite.hpp"
 
 namespace petit {
 
 namespace {
+
+double round_metric(double v, int digits) {
+    if (!std::isfinite(v)) return 0.0;
+    double scale = 1.0;
+    for (int i = 0; i < digits; ++i) scale *= 10.0;
+    const double r = std::round(v * scale) / scale;
+    return (r == 0.0) ? 0.0 : r;
+}
+
+void emit_wait_bite_metric(TaskContext& ctx,
+                           double gate_ms,
+                           double gold_ratio,
+                           double bite_cc,
+                           double fps,
+                           bool gate_triggered,
+                           bool safety_refine) {
+    if (!ctx.log) return;
+    JsonValue obj = JsonValue::object();
+    obj.set("task", "fixed_fishing");
+    obj.set("phase", "wait_bite");
+    obj.set("gate_ms", round_metric(gate_ms, 3));
+    obj.set("gold_ratio", round_metric(gold_ratio, 4));
+    obj.set("bite_cc", round_metric(bite_cc, 4));
+    obj.set("fps", round_metric(fps, 1));
+    obj.set("gate", gate_triggered);
+    obj.set("safety", safety_refine);
+    ctx.emit_log(std::string("@@PETIT:METRIC@@ ") + obj.dump());
+}
+
+void emit_reel_metric(TaskContext& ctx,
+                      bool locked,
+                      int roi_px,
+                      bool has_red,
+                      double fps) {
+    if (!ctx.log) return;
+    JsonValue obj = JsonValue::object();
+    obj.set("task", "fixed_fishing");
+    obj.set("phase", "reel");
+    obj.set("locked", locked);
+    obj.set("roi_px", roi_px);
+    obj.set("red", has_red);
+    obj.set("fps", round_metric(fps, 1));
+    ctx.emit_log(std::string("@@PETIT:METRIC@@ ") + obj.dump());
+}
 
 std::vector<std::string> ocr_texts(TaskContext& ctx, const ImageView& frame, const Rect& roi) {
     std::vector<std::string> texts;
@@ -172,6 +219,8 @@ ReelResult run_reel_loop(TaskContext& ctx,
     // 咬钩后立即按住起竿。
     ensure_hold();
     int idle_streak = 0;
+    double last_reel_metric_t = start_s;
+    const int full_red_roi_px = ctx.mapper->roi("red_line").area();
 
     while (true) {
         const double now_s = ctx.clock->now_s();
@@ -233,11 +282,21 @@ ReelResult run_reel_loop(TaskContext& ctx,
             idle_streak = 0;
         }
 
-        // 优先级 3：起竿保护期 (1.10s) 后启用红线防断线脉冲控线。
+        // 优先级 3：起竿保护期 (1.10s) 后启用红线防断线脉冲控线（动态窗口 ±96*s, ±64*s 追踪）。
         if (cfg.gentle_redline && post_elapsed >= cfg.initial_lift_hold_s) {
             const auto& illum = illum_cache.get(fv, post_cap_s);
+            const auto pre_lock = line_lock.region();
             const auto red_hit = RedLineDetector::detect(fv, *ctx.mapper, illum, &line_lock);
             const PulseAction act = pulser.update(red_hit.has_value(), post_cap_s);
+            const bool emit_event = (act == PulseAction::PulseTapNow) ||
+                                    (red_hit.has_value() && !pre_lock.has_value() && line_lock.region().has_value());
+            if (emit_event || (post_cap_s - last_reel_metric_t) >= 2.0) {
+                last_reel_metric_t = post_cap_s;
+                const double fps = ctx.thermal ? ctx.thermal->target_fps(ActivityPhase::Reel)
+                                               : ThermalPolicy::kFpsReel;
+                const int active_px = pre_lock.has_value() ? pre_lock->area() : full_red_roi_px;
+                emit_reel_metric(ctx, line_lock.region().has_value(), active_px, red_hit.has_value(), fps);
+            }
             if (act == PulseAction::HoldContinuous) {
                 ensure_hold();
             } else if (act == PulseAction::ReleaseAndWait) {
@@ -253,7 +312,8 @@ ReelResult run_reel_loop(TaskContext& ctx,
             ensure_hold();
         }
 
-        const double interval = ctx.thermal ? ctx.thermal->frame_interval_s(ActivityPhase::Reel) : (1.0 / 18.0);
+        const double interval = ctx.thermal ? ctx.thermal->frame_interval_s(ActivityPhase::Reel)
+                                            : (1.0 / ThermalPolicy::kFpsReel);
         if (interval > 0.0) {
             ctx.clock->sleep_s(interval);
         }
@@ -441,6 +501,7 @@ FixedFishingResult run_fixed_fishing(TaskContext& ctx, const FixedFishingConfig&
         }
 
         // Stage 1：抛竿（若已在抛竿等待态且非零体力则直接续接 Stage 2）。
+        std::optional<Point> bobber_hint;
         bool cast_confirmed = (!idle_now && !zero_stamina && ctx.hud_probe != nullptr);
         if (!cast_confirmed) {
             bool aimed_released = false;
@@ -464,6 +525,9 @@ FixedFishingResult run_fixed_fishing(TaskContext& ctx, const FixedFishingConfig&
                     }
                     aimed_released = ar.cast_released;
                     if (aimed_released) {
+                        if (ar.final_bobber.x > 0 || ar.final_bobber.y > 0) {
+                            bobber_hint = ar.final_bobber;
+                        }
                         detail::emit_info(ctx, "第 " + std::to_string(next_cast) + " 竿：" +
                                                    std::string(ar.hit_fish ? "浮标锁鱼抛竿" : "瞄准超时直接落竿"));
                     }
@@ -550,8 +614,11 @@ FixedFishingResult run_fixed_fishing(TaskContext& ctx, const FixedFishingConfig&
 
         ++res.casts_attempted;
 
-        // Stage 2：等咬钩。
+        // Stage 2：等咬钩（18 FPS 超快 HSV 门控 + 尖峰即时精搜 + 每 6 帧 ~3 Hz 安全兜底精搜）。
+        constexpr int kSafetyRefineStride = 6;
         const double wait_start = ctx.clock->now_s();
+        double last_wait_metric_t = wait_start;
+        int wait_frame_idx = 0;
         int idle_reappear_streak = 0;
         bool got_bite = false;
         bool got_early_dialogue = false;
@@ -578,16 +645,43 @@ FixedFishingResult run_fixed_fishing(TaskContext& ctx, const FixedFishingConfig&
                 break;
             }
             const ImageView wv = c.value.view();
-            const bool bite_by_icon = ctx.bite->detect(wv, *ctx.mapper).has_value();
-            const bool bite_by_ring = !bite_by_icon && !is_idle_hud(ctx, wv) &&
-                                      BiteDetector::detect_cast_button_gold_ring(wv, *ctx.mapper);
+            const BiteGateResult gate = BiteDetector::evaluate_bite_gate(wv, *ctx.mapper, bobber_hint);
+            const bool safety_refine = ((wait_frame_idx % kSafetyRefineStride) == 0);
+            ++wait_frame_idx;
+
+            std::optional<BiteHit> bite_hit;
+            if (gate.triggered || safety_refine) {
+                bite_hit = ctx.bite->detect(wv, *ctx.mapper);
+            }
+            const bool bite_by_icon = bite_hit.has_value();
+            const bool bite_by_ring = !bite_by_icon && gate.ring_confirmed && !is_idle_hud(ctx, wv);
+            const double cur_fps = ctx.thermal ? ctx.thermal->target_fps(ActivityPhase::WaitBite)
+                                               : ThermalPolicy::kFpsWaitBite;
+            const double now_wait_t = ctx.clock->now_s();
             if (bite_by_icon || bite_by_ring) {
+                emit_wait_bite_metric(ctx,
+                                      gate.elapsed_ms,
+                                      std::max(gate.gold_ring_ratio, gate.bobber_gold_ratio),
+                                      bite_hit ? bite_hit->cc_score : 0.0,
+                                      cur_fps,
+                                      gate.triggered,
+                                      safety_refine);
                 got_bite = true;
                 if (bite_by_ring) {
                     detail::emit_info(ctx, "第 " + std::to_string(res.casts_attempted) +
                                                " 竿由主按钮外圈金环兜底命中咬钩");
                 }
                 break;
+            }
+            if ((now_wait_t - last_wait_metric_t) >= 2.0) {
+                last_wait_metric_t = now_wait_t;
+                emit_wait_bite_metric(ctx,
+                                      gate.elapsed_ms,
+                                      std::max(gate.gold_ring_ratio, gate.bobber_gold_ratio),
+                                      0.0,
+                                      cur_fps,
+                                      gate.triggered,
+                                      safety_refine);
             }
             if (ctx.dialogue != nullptr && ctx.dialogue->detect(wv, *ctx.mapper).has_value()) {
                 got_early_dialogue = true;
@@ -605,7 +699,8 @@ FixedFishingResult run_fixed_fishing(TaskContext& ctx, const FixedFishingConfig&
                 idle_reappear_streak = 0;
             }
 
-            const double poll_s = ctx.thermal ? ctx.thermal->frame_interval_s(ActivityPhase::WaitBite) : 0.06;
+            const double poll_s = ctx.thermal ? ctx.thermal->frame_interval_s(ActivityPhase::WaitBite)
+                                              : (1.0 / ThermalPolicy::kFpsWaitBite);
             ctx.clock->sleep_s(std::max(0.02, poll_s));
         }
 

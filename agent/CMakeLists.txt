@@ -46,6 +46,12 @@ add_library(petit_core STATIC
     src/task_patrol.cpp
     src/task_patrol_pickup.cpp
     src/task_assist.cpp
+    src/nav/homography_stitch.cpp
+    src/nav/island_cache.cpp
+    src/nav/voxel_detector.cpp
+    src/nav/pose_estimator.cpp
+    src/nav/route_planner.cpp
+    src/nav/task_nav_actions.cpp
 )
 
 target_include_directories(petit_core PUBLIC
@@ -126,6 +132,8 @@ if (PETIT_BUILD_TESTS)
         tests/test_v2_vision.cpp
         tests/test_v2_tasks.cpp
         tests/test_probe.cpp
+        tests/test_v3_vision.cpp
+        tests/test_v3_nav.cpp
     )
     target_link_libraries(petit_agent_tests PRIVATE petit_core)
     target_include_directories(petit_agent_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)

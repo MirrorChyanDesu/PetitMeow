@@ -103,6 +103,8 @@ class UiTextBoundaryTest {
             "ai/AiSettingsScreen.kt",
             "ai/AiAssistantScreen.kt",
             "ai/AiAssistantToolTabs.kt",
+            "map/IslandMapCanvas.kt",
+            "map/IslandMapEditorScreen.kt",
         )
 
         /**

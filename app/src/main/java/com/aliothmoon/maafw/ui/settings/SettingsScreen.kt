@@ -37,6 +37,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +61,7 @@ import com.aliothmoon.maafw.session.SessionIntent
 import com.aliothmoon.maafw.session.SessionUiState
 import com.aliothmoon.maafw.settings.SettingsIntent
 import com.aliothmoon.maafw.settings.SettingsUiState
+import com.aliothmoon.maafw.telemetry.TelemetryScreenshotPrefs
 import com.aliothmoon.maafw.theme.MaaDesignTokens
 import com.aliothmoon.maafw.theme.ThemeStyle
 import com.aliothmoon.maafw.ui.components.MaaDescriptionPanel
@@ -613,26 +615,68 @@ private fun OtherSection(
             }
         }
         SettingSearchTarget(SettingAnchors.TELEMETRY) {
-            MaaSettingSwitchRow(
-                title = stringResource(R.string.settings_telemetry),
-                icon = MaaIcons.Telemetry,
-                description = if (state.telemetryDeclared) {
-                    stringResource(R.string.settings_telemetry_desc)
-                } else {
-                    stringResource(R.string.settings_telemetry_unavailable_desc)
-                },
-                checked = state.telemetryDeclared && state.telemetryEnabled,
-                enabled = state.telemetryDeclared,
-                onCheckedChange = { wantEnabled ->
-                    if (!state.telemetryDeclared) return@MaaSettingSwitchRow
-                    if (wantEnabled) {
-                        // 从「关」切到「开」必须经知情同意弹窗确认后才真正开启并初始化 Sentry
-                        telemetryConsentVisible = true
+            val telemetryContext = LocalContext.current
+            val attachScreenshots by remember(telemetryContext) {
+                TelemetryScreenshotPrefs.flow(telemetryContext)
+            }.collectAsState()
+            var screenshotConsentVisible by remember { mutableStateOf(false) }
+            Column {
+                MaaSettingSwitchRow(
+                    title = stringResource(R.string.settings_telemetry),
+                    icon = MaaIcons.Telemetry,
+                    description = if (state.telemetryDeclared) {
+                        stringResource(R.string.settings_telemetry_desc)
                     } else {
-                        onIntent(SessionIntent.SetTelemetryEnabled(false))
-                    }
-                },
-            )
+                        stringResource(R.string.settings_telemetry_unavailable_desc)
+                    },
+                    checked = state.telemetryDeclared && state.telemetryEnabled,
+                    enabled = state.telemetryDeclared,
+                    onCheckedChange = { wantEnabled ->
+                        if (!state.telemetryDeclared) return@MaaSettingSwitchRow
+                        if (wantEnabled) {
+                            // 从「关」切到「开」必须经知情同意弹窗确认后才真正开启并初始化 Sentry
+                            telemetryConsentVisible = true
+                        } else {
+                            // 关闭主遥测开关时同步关闭二级截图开关，避免下次开启主开关时静默附带截图
+                            TelemetryScreenshotPrefs.setEnabled(telemetryContext, false)
+                            onIntent(SessionIntent.SetTelemetryEnabled(false))
+                        }
+                    },
+                )
+                MaaSettingSwitchRow(
+                    title = stringResource(R.string.settings_telemetry_attach_screenshots),
+                    icon = MaaIcons.DebugImage,
+                    description = if (state.telemetryDeclared && state.telemetryEnabled) {
+                        stringResource(R.string.settings_telemetry_attach_screenshots_desc)
+                    } else {
+                        stringResource(R.string.settings_telemetry_attach_screenshots_requires_main)
+                    },
+                    checked = state.telemetryDeclared && state.telemetryEnabled && attachScreenshots,
+                    enabled = state.telemetryDeclared && state.telemetryEnabled,
+                    onCheckedChange = { wantAttach ->
+                        if (!state.telemetryDeclared || !state.telemetryEnabled) return@MaaSettingSwitchRow
+                        if (wantAttach) {
+                            screenshotConsentVisible = true
+                        } else {
+                            TelemetryScreenshotPrefs.setEnabled(telemetryContext, false)
+                        }
+                    },
+                )
+            }
+            if (screenshotConsentVisible) {
+                MaaTelemetryPrivacyDialog(
+                    consentMode = true,
+                    screenshotConsentMode = true,
+                    telemetryDeclared = state.telemetryDeclared,
+                    telemetryEnabled = state.telemetryEnabled,
+                    attachScreenshotsEnabled = attachScreenshots,
+                    onAgree = {
+                        screenshotConsentVisible = false
+                        TelemetryScreenshotPrefs.setEnabled(telemetryContext, true)
+                    },
+                    onDismiss = { screenshotConsentVisible = false },
+                )
+            }
         }
         MaaSettingNavRow(
             title = stringResource(R.string.settings_telemetry_privacy_entry),
@@ -655,10 +699,15 @@ private fun OtherSection(
         )
     }
     if (telemetryInfoVisible) {
+        val infoContext = LocalContext.current
+        val attachEnabled by remember(infoContext) {
+            TelemetryScreenshotPrefs.flow(infoContext)
+        }.collectAsState()
         MaaTelemetryPrivacyDialog(
             consentMode = false,
             telemetryDeclared = state.telemetryDeclared,
             telemetryEnabled = state.telemetryEnabled,
+            attachScreenshotsEnabled = attachEnabled,
             onAgree = { telemetryInfoVisible = false },
             onDismiss = { telemetryInfoVisible = false },
         )

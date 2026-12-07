@@ -1,6 +1,7 @@
 package com.aliothmoon.maafw.di
 
 import com.aliothmoon.maafw.BuildConfig
+import com.aliothmoon.maafw.map.IslandMapRepository
 import com.aliothmoon.maafw.project.AssetPiPackage
 import com.aliothmoon.maafw.project.DefaultProjectRepository
 import com.aliothmoon.maafw.project.DescriptionFetcher
@@ -29,4 +30,5 @@ val projectModule = module {
     single<ProjectRepository> { DefaultProjectRepository(get()) }
     single<RemoteTextFetcher> { DescriptionFetcher.get(androidContext()) }
     single { WelcomeResolver(get()) }
+    single { IslandMapRepository { runCatching { get<PiInstaller>().installedDir() }.getOrNull() } }
 }

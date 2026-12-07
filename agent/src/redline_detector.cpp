@@ -67,8 +67,31 @@ void RoundLineLock::reset() {
     samples_ = 0;
 }
 
+int RoundLineLock::pad_x() const {
+    return static_cast<int>(std::lround(kPadX720 * scale_));
+}
+
+int RoundLineLock::pad_y() const {
+    return static_cast<int>(std::lround(kPadY720 * scale_));
+}
+
+std::optional<Rect> RoundLineLock::build_window_for_box(const Rect& box) const {
+    const int px = pad_x();
+    const int py = pad_y();
+    const int min_w = static_cast<int>(std::lround(140.0 * scale_));
+    const int min_h = static_cast<int>(std::lround(60.0 * scale_));
+    const int x0 = std::max(bounds_.x, box.x - px);
+    const int y0 = std::max(bounds_.y, box.y - py);
+    const int x1 = std::min(bounds_.right(), box.right() + px);
+    const int y1 = std::min(bounds_.bottom(), box.bottom() + py);
+    if ((x1 - x0) >= min_w && (y1 - y0) >= min_h) {
+        return Rect{x0, y0, x1 - x0, y1 - y0};
+    }
+    return std::nullopt;
+}
+
 std::optional<Rect> RoundLineLock::observe(const std::optional<Segment>& line) {
-    if (region_.has_value() || !line.has_value()) {
+    if (!line.has_value()) {
         return region_;
     }
     const int sx0 = std::min(line->x1, line->x2);
@@ -77,6 +100,17 @@ std::optional<Rect> RoundLineLock::observe(const std::optional<Segment>& line) {
     const int sy1 = std::max(line->y1, line->y2);
     const Rect seg_box{sx0, sy0, sx1 - sx0, sy1 - sy0};
 
+    // 已锁定状态下：围绕当前活跃红线动态重居中 (±96*s, ±64*s)，紧跟鱼线横移而不掉锁。
+    if (region_.has_value()) {
+        anchor_ = *line;
+        union_box_ = seg_box;
+        ++samples_;
+        if (const auto updated = build_window_for_box(seg_box); updated.has_value()) {
+            region_ = updated;
+        }
+        return region_;
+    }
+
     if (anchor_.has_value() && red_lines_compatible(*anchor_, *line, 18.0, 24.0 * scale_)) {
         const Rect base = union_box_.value_or(seg_box);
         const int ux0 = std::min(base.x, sx0);
@@ -84,6 +118,7 @@ std::optional<Rect> RoundLineLock::observe(const std::optional<Segment>& line) {
         const int ux1 = std::max(base.right(), sx1);
         const int uy1 = std::max(base.bottom(), sy1);
         union_box_ = Rect{ux0, uy0, ux1 - ux0, uy1 - uy0};
+        anchor_ = *line;
         ++samples_;
     } else {
         anchor_ = *line;
@@ -92,17 +127,7 @@ std::optional<Rect> RoundLineLock::observe(const std::optional<Segment>& line) {
     }
 
     if (samples_ >= 2 && union_box_.has_value()) {
-        const int pad_x = static_cast<int>(std::lround(110.0 * scale_));
-        const int pad_y = static_cast<int>(std::lround(75.0 * scale_));
-        const int min_w = static_cast<int>(std::lround(140.0 * scale_));
-        const int min_h = static_cast<int>(std::lround(60.0 * scale_));
-        const int x0 = std::max(bounds_.x, union_box_->x - pad_x);
-        const int y0 = std::max(bounds_.y, union_box_->y - pad_y);
-        const int x1 = std::min(bounds_.right(), union_box_->right() + pad_x);
-        const int y1 = std::min(bounds_.bottom(), union_box_->bottom() + pad_y);
-        if ((x1 - x0) >= min_w && (y1 - y0) >= min_h) {
-            region_ = Rect{x0, y0, x1 - x0, y1 - y0};
-        }
+        region_ = build_window_for_box(*union_box_);
     }
     return region_;
 }
@@ -128,11 +153,17 @@ std::optional<RedLineHit> RedLineDetector::detect_in_roi(const ImageView& frame,
     Image red_mask(rw, rh, 1, 0);
     int red_count = 0;
     std::vector<Point> red_pts;
+    const int min_r_fast = illum.is_strong_sunset ? 155 : 105;
     for (int y = 0; y < rh; ++y) {
         const std::uint8_t* srow = crop.row(y);
         std::uint8_t* mrow = red_mask.row(y);
         for (int x = 0; x < rw; ++x) {
             const std::uint8_t* p = srow + x * sc;
+            const int bv = p[0], gv = p[1], rv = p[2];
+            // 数学等价 RGB 早退：H∈[150,179]∪[0,8] 必有 R >= max(G,B) 且 R >= min_r_fast, S >= 65。
+            if (rv < min_r_fast || rv < gv || rv < bv || (rv - std::min(gv, bv)) < 24) {
+                continue;
+            }
             std::uint8_t hv = 0, sv = 0, vv = 0;
             bgr_to_hsv_pixel(p[0], p[1], p[2], hv, sv, vv);
             if (is_red_pixel_hsv(hv, sv, vv, illum.is_strong_sunset)) {
@@ -148,7 +179,8 @@ std::optional<RedLineHit> RedLineDetector::detect_in_roi(const ImageView& frame,
         return std::nullopt;
     }
 
-    const Image dilated = dilate_binary(red_mask.view(), make_rect_kernel(3, 3).view(), 1);
+    static const Image kKernel3x3 = make_rect_kernel(3, 3);
+    const Image dilated = dilate_binary(red_mask.view(), kKernel3x3.view(), 1);
     const int hough_thresh = std::max(12, static_cast<int>(std::lround(24.0 * s)));
     const double min_line_len = 80.0 * s;
     const double max_line_gap = 16.0 * s;
@@ -313,6 +345,8 @@ std::optional<RedLineHit> RedLineDetector::detect(const ImageView& frame,
         lock->set_bounds(full_roi, s);
         if (const auto locked = lock->region(); locked.has_value()) {
             if (auto hit = detect_in_roi(frame, *locked, illum, s, true); hit.has_value()) {
+                // 锁定命中后随活跃线段动态平移窗口，持续跟踪移动鱼线。
+                (void)lock->observe(hit->segment);
                 return hit;
             }
             // 锁定框内漏检时当帧立即回退全 ROI 并重置锁定，避免鱼大幅横移后漏防断线。

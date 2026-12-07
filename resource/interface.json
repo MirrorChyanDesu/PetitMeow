@@ -4,11 +4,11 @@
   "label": "星布喵 (PetitMeow)",
   "version": "0.2.0",
   "welcome": [
-    "## 欢迎使用\n欢迎使用星布喵 (PetitMeow) v0.2.0！本资源包面向《星布谷地》（Petit Planet）Android 端自动化，基于 MaaFramework Project Interface V2 构建，现已完整支持 25 项任务与 5 套一键预设。",
-    "## 独立开源与隐私声明\nPetitMeow 是独立开源项目，与 Aliothmoon（MaaFwApp）及 architect9331（MaaPetit）无隶属关系。本项目默认关闭遥测；仅在你于设置页主动开启并同意后，才会匿名上报崩溃堆栈与脱敏失败摘要（绝不上传截图与账号隐私）。本工具仅通过公开图像识别与模拟触控运行，不读取或修改游戏内存。",
+    "## 欢迎使用\n欢迎使用星布喵 (PetitMeow) v0.2.0！本资源包面向《星布谷地》（Petit Planet）Android 端自动化，基于 MaaFramework Project Interface V2 构建，现已完整支持 28 项任务与 6 套一键预设。",
+    "## 独立开源与隐私声明\nPetitMeow 是独立开源项目，与 Aliothmoon（MaaFwApp）及 architect9331（MaaPetit）无隶属关系。本项目默认关闭遥测且默认绝不上传截图；仅在你于设置页主动开启并同意后，才会匿名上报崩溃堆栈与脱敏失败摘要；仅在额外单独开启故障截图开关后，才附带最多 1 张已涂黑右下角 UID 的脱敏截图（<= 250 KiB），绝不上传账号隐私。本工具仅通过公开图像识别与模拟触控运行，不读取或修改游戏内存。",
     "## 首次使用提示\n内置 37 张触屏视觉模板，已适配手机端 30 FPS 锁帧环境。不同机型与屏幕比例下，如 18 个点位或 33 个识别框存在偏移，请通过悬浮球或设置页进入「实机校准模式」拖拽调整并保存到 overrides 目录。"
   ],
-  "description": "《星布谷地》（Petit Planet）Android 端纯离线自动化资源包，覆盖进服启动、日常领奖、定点与巡逻钓鱼、定时赶海、节拍演奏、信标寻路及综合常驻探索辅助共 25 项任务。",
+  "description": "《星布谷地》（Petit Planet）Android 端纯离线自动化资源包，覆盖进服启动、日常领奖、定点与巡逻钓鱼、定时赶海、岛屿建图与自动砍树摇果、节拍演奏、信标寻路及综合常驻探索辅助共 28 项任务。",
   "contact": "问题反馈与交流请前往 GitHub 仓库 huanxin886 下的 PetitMeow Issues 页面。",
   "license": "LICENSE",
   "github": "https://github.com/huanxin886/PetitMeow",
@@ -67,6 +67,12 @@
       "name": "periodic",
       "label": "钓鱼与赶海",
       "description": "定点钓鱼、海岸与河道巡逻钓鱼、星空街市绕桥钓鱼以及定时双道沙滩赶海。",
+      "default_expand": true
+    },
+    {
+      "name": "mapping",
+      "label": "地图与采集",
+      "description": "岛屿大地图离线拼接建图、增量刷新果树挂果状态，以及基于局部缓存与位姿纠偏的自动砍树摇果。",
       "default_expand": true
     },
     {
@@ -537,6 +543,74 @@
         "Nav_TimeoutS",
         "Nav_AllowSprint",
         "Nav_AllowJump"
+      ]
+    },
+    {
+      "name": "PetitIslandMapInit",
+      "entry": "PetitIslandMapInit",
+      "label": "初始化岛屿地图",
+      "description": "自动打开手机大地图并缩至最小档，按蛇形网格拖扫拼接岛屿全景图，离线识别普通树、果树与可通行栅格，可选执行步速自动标定并保留已有手动覆写。推荐使用 Shizuku 或 Root；无障碍单指模式将在宽限时间内提示手动双指缩至最小档（也可开启「假定已缩至最小档」跳过等待）。",
+      "group": [
+        "mapping"
+      ],
+      "controller": [
+        "petit_android"
+      ],
+      "default_check": false,
+      "option": [
+        "MapInit_GridSize",
+        "MapInit_RunAutoCalibration",
+        "MapInit_PreserveOverrides",
+        "MapInit_AssumeMinZoom",
+        "MapInit_ManualZoomGraceS",
+        "MapInit_FallbackName"
+      ]
+    },
+    {
+      "name": "PetitIslandMapUpdate",
+      "entry": "PetitIslandMapUpdate",
+      "label": "增量更新岛屿地图",
+      "description": "按当前岛屿指纹（或指定岛屿 ID）重新扫描大地图，增量刷新果树当前挂果状态与树位缓存，同时保留既有区域圈选、手动改标与步速标定参数。",
+      "group": [
+        "mapping"
+      ],
+      "controller": [
+        "petit_android"
+      ],
+      "default_check": false,
+      "option": [
+        "MapUpdate_IslandId",
+        "MapUpdate_GridSize",
+        "MapUpdate_AssumeMinZoom",
+        "MapUpdate_ManualZoomGraceS"
+      ]
+    },
+    {
+      "name": "PetitAutoWoodcutting",
+      "entry": "PetitAutoWoodcutting",
+      "label": "自动砍树与摇果",
+      "description": "基于离线岛屿地图缓存规划 A* 路径与访问顺序，支持全部树木、仅普通树、仅果树、先摇果后砍树及仅摇果模式；到达树位后自动执行摇果/挥斧并清扫地面掉落物，按目标间隔与不确定度阈值周期性开图纠偏，内置零饥饿自动补食、背包满安全停机与误标自动屏蔽。推荐使用 Shizuku 或 Root，无障碍模式下将降级为分段单指移动。",
+      "group": [
+        "mapping"
+      ],
+      "controller": [
+        "petit_android"
+      ],
+      "default_check": false,
+      "option": [
+        "Wood_IslandId",
+        "Wood_SpeciesMode",
+        "Wood_MaxTrees",
+        "Wood_HitsPerTree",
+        "Wood_TargetsPerReprobe",
+        "Wood_SigmaReprobeThresh",
+        "Wood_AutoInitIfMissing",
+        "Wood_AutoUpdateOnLowNcc",
+        "Wood_AutoEat",
+        "Wood_ResetDailyProgress",
+        "Wood_AssumeMinZoom",
+        "Wood_NavTimeoutPerTreeS",
+        "Wood_MaxTotalMinutes"
       ]
     },
     {
@@ -3214,6 +3288,734 @@
           }
         }
       }
+    },
+    "MapInit_GridSize": {
+      "type": "select",
+      "label": "扫图网格尺寸",
+      "description": "蛇形拖扫大地图的列×行瓦片数（相邻重叠率 ≥ 35%）。默认 3×3 兼顾速度与覆盖，较大岛屿可选 4×4。",
+      "default_case": "3x3",
+      "cases": [
+        {
+          "name": "3x3",
+          "label": "3 × 3（标准，推荐）",
+          "pipeline_override": {
+            "PetitIslandMapInit": {
+              "custom_action_param": {
+                "grid_cols": 3,
+                "grid_rows": 3
+              }
+            }
+          }
+        },
+        {
+          "name": "3x4",
+          "label": "3 × 4（纵向扩展）",
+          "pipeline_override": {
+            "PetitIslandMapInit": {
+              "custom_action_param": {
+                "grid_cols": 3,
+                "grid_rows": 4
+              }
+            }
+          }
+        },
+        {
+          "name": "4x3",
+          "label": "4 × 3（横向扩展）",
+          "pipeline_override": {
+            "PetitIslandMapInit": {
+              "custom_action_param": {
+                "grid_cols": 4,
+                "grid_rows": 3
+              }
+            }
+          }
+        },
+        {
+          "name": "4x4",
+          "label": "4 × 4（大型岛屿全覆盖）",
+          "pipeline_override": {
+            "PetitIslandMapInit": {
+              "custom_action_param": {
+                "grid_cols": 4,
+                "grid_rows": 4
+              }
+            }
+          }
+        }
+      ]
+    },
+    "MapInit_RunAutoCalibration": {
+      "type": "switch",
+      "label": "建图后自动标定步速",
+      "description": "建图完成后自动短距试走并对比大地图位移，校准摇杆步行速度与方向映射，显著降低航位推算漂移。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitIslandMapInit": {
+              "custom_action_param": {
+                "run_auto_calibration": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitIslandMapInit": {
+              "custom_action_param": {
+                "run_auto_calibration": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "MapInit_PreserveOverrides": {
+      "type": "switch",
+      "label": "保留已有手动覆写",
+      "description": "重新初始化同一岛屿时保留用户已绘制的采集/排除区域与手动树木标注。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitIslandMapInit": {
+              "custom_action_param": {
+                "preserve_overrides": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭（重置覆写）",
+          "pipeline_override": {
+            "PetitIslandMapInit": {
+              "custom_action_param": {
+                "preserve_overrides": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "MapInit_AssumeMinZoom": {
+      "type": "switch",
+      "label": "无障碍模式假定已缩至最小档",
+      "description": "仅影响无障碍单指模式：开启后跳过手动双指捏合等待直接扫图；Shizuku/Root 模式会自动执行双指捏合。",
+      "default_case": "off",
+      "cases": [
+        {
+          "name": "off",
+          "label": "关闭（等待手动缩放，推荐）",
+          "pipeline_override": {
+            "PetitIslandMapInit": {
+              "custom_action_param": {
+                "assume_min_zoom": false
+              }
+            }
+          }
+        },
+        {
+          "name": "on",
+          "label": "开启（直接扫图）",
+          "pipeline_override": {
+            "PetitIslandMapInit": {
+              "custom_action_param": {
+                "assume_min_zoom": true
+              }
+            }
+          }
+        }
+      ]
+    },
+    "MapInit_ManualZoomGraceS": {
+      "type": "input",
+      "label": "手动缩放宽限时间（秒）",
+      "description": "无障碍单指模式下未勾选「假定已缩至最小档」时，等待手动双指缩放大地图的秒数，范围 0–30，默认 8。",
+      "inputs": [
+        {
+          "name": "manual_zoom_grace_s",
+          "label": "宽限秒数（0–30）",
+          "pipeline_type": "int",
+          "default": "8",
+          "verify": "^([0-9]|[12][0-9]|30)$",
+          "pattern_msg": "请输入 0 到 30 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitIslandMapInit": {
+          "custom_action_param": {
+            "manual_zoom_grace_s": "{manual_zoom_grace_s}"
+          }
+        }
+      }
+    },
+    "MapInit_FallbackName": {
+      "type": "input",
+      "label": "岛屿默认名称（OCR 兜底）",
+      "description": "当大地图标题 OCR 未能识别出星球/岛屿名时使用的本地缓存默认名称，默认 island。",
+      "inputs": [
+        {
+          "name": "fallback_island_name",
+          "label": "兜底名称",
+          "pipeline_type": "string",
+          "default": "island",
+          "verify": "^[a-zA-Z0-9_一-龥-]{1,32}$",
+          "pattern_msg": "请输入 1 到 32 位中英文、数字、下划线或短横线"
+        }
+      ],
+      "pipeline_override": {
+        "PetitIslandMapInit": {
+          "custom_action_param": {
+            "fallback_island_name": "{fallback_island_name}"
+          }
+        }
+      }
+    },
+    "MapUpdate_IslandId": {
+      "type": "input",
+      "label": "指定岛屿 ID（可选）",
+      "description": "留空则按当前大地图视觉指纹自动匹配已有缓存；填写时仅允许字母、数字、下划线或短横线。",
+      "inputs": [
+        {
+          "name": "island_id",
+          "label": "岛屿 ID（留空自动识别）",
+          "pipeline_type": "string",
+          "default": "",
+          "verify": "^([a-zA-Z0-9_-]{1,64})?$",
+          "pattern_msg": "请留空或输入 1 到 64 位英文字母、数字、下划线或短横线"
+        }
+      ],
+      "pipeline_override": {
+        "PetitIslandMapUpdate": {
+          "custom_action_param": {
+            "island_id": "{island_id}"
+          }
+        }
+      }
+    },
+    "MapUpdate_GridSize": {
+      "type": "select",
+      "label": "更新扫图网格尺寸",
+      "description": "增量更新时拖扫大地图的列×行瓦片数，建议与初始化建图保持一致，默认 3×3。",
+      "default_case": "3x3",
+      "cases": [
+        {
+          "name": "3x3",
+          "label": "3 × 3（标准，推荐）",
+          "pipeline_override": {
+            "PetitIslandMapUpdate": {
+              "custom_action_param": {
+                "grid_cols": 3,
+                "grid_rows": 3
+              }
+            }
+          }
+        },
+        {
+          "name": "3x4",
+          "label": "3 × 4（纵向扩展）",
+          "pipeline_override": {
+            "PetitIslandMapUpdate": {
+              "custom_action_param": {
+                "grid_cols": 3,
+                "grid_rows": 4
+              }
+            }
+          }
+        },
+        {
+          "name": "4x3",
+          "label": "4 × 3（横向扩展）",
+          "pipeline_override": {
+            "PetitIslandMapUpdate": {
+              "custom_action_param": {
+                "grid_cols": 4,
+                "grid_rows": 3
+              }
+            }
+          }
+        },
+        {
+          "name": "4x4",
+          "label": "4 × 4（大型岛屿全覆盖）",
+          "pipeline_override": {
+            "PetitIslandMapUpdate": {
+              "custom_action_param": {
+                "grid_cols": 4,
+                "grid_rows": 4
+              }
+            }
+          }
+        }
+      ]
+    },
+    "MapUpdate_AssumeMinZoom": {
+      "type": "switch",
+      "label": "无障碍模式假定已缩至最小档",
+      "description": "仅影响无障碍单指模式：开启后跳过手动双指捏合等待直接扫图。",
+      "default_case": "off",
+      "cases": [
+        {
+          "name": "off",
+          "label": "关闭（等待手动缩放，推荐）",
+          "pipeline_override": {
+            "PetitIslandMapUpdate": {
+              "custom_action_param": {
+                "assume_min_zoom": false
+              }
+            }
+          }
+        },
+        {
+          "name": "on",
+          "label": "开启（直接扫图）",
+          "pipeline_override": {
+            "PetitIslandMapUpdate": {
+              "custom_action_param": {
+                "assume_min_zoom": true
+              }
+            }
+          }
+        }
+      ]
+    },
+    "MapUpdate_ManualZoomGraceS": {
+      "type": "input",
+      "label": "手动缩放宽限时间（秒）",
+      "description": "无障碍单指模式下等待手动双指缩放大地图的秒数，范围 0–30，默认 8。",
+      "inputs": [
+        {
+          "name": "manual_zoom_grace_s",
+          "label": "宽限秒数（0–30）",
+          "pipeline_type": "int",
+          "default": "8",
+          "verify": "^([0-9]|[12][0-9]|30)$",
+          "pattern_msg": "请输入 0 到 30 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitIslandMapUpdate": {
+          "custom_action_param": {
+            "manual_zoom_grace_s": "{manual_zoom_grace_s}"
+          }
+        }
+      }
+    },
+    "Wood_IslandId": {
+      "type": "input",
+      "label": "指定岛屿 ID（可选）",
+      "description": "留空则开图按视觉指纹自动识别当前岛屿；填写可强制锁定指定缓存目录。",
+      "inputs": [
+        {
+          "name": "island_id",
+          "label": "岛屿 ID（留空自动识别）",
+          "pipeline_type": "string",
+          "default": "",
+          "verify": "^([a-zA-Z0-9_-]{1,64})?$",
+          "pattern_msg": "请留空或输入 1 到 64 位英文字母、数字、下划线或短横线"
+        }
+      ],
+      "pipeline_override": {
+        "PetitAutoWoodcutting": {
+          "custom_action_param": {
+            "island_id": "{island_id}"
+          }
+        }
+      }
+    },
+    "Wood_SpeciesMode": {
+      "type": "select",
+      "label": "目标树种与动作策略",
+      "description": "选择需要采集的树种及摇果/砍树策略；动作完成后会自动清扫附近地面掉落物。",
+      "default_case": "all",
+      "cases": [
+        {
+          "name": "all",
+          "label": "全部树木（默认）",
+          "pipeline_override": {
+            "PetitAutoWoodcutting": {
+              "custom_action_param": {
+                "species_mode": "all"
+              }
+            }
+          }
+        },
+        {
+          "name": "shake_then_chop",
+          "label": "先摇果后砍树",
+          "pipeline_override": {
+            "PetitAutoWoodcutting": {
+              "custom_action_param": {
+                "species_mode": "shake_then_chop"
+              }
+            }
+          }
+        },
+        {
+          "name": "shake_only",
+          "label": "仅摇果（不砍树）",
+          "pipeline_override": {
+            "PetitAutoWoodcutting": {
+              "custom_action_param": {
+                "species_mode": "shake_only"
+              }
+            }
+          }
+        },
+        {
+          "name": "fruit_only",
+          "label": "仅果树",
+          "pipeline_override": {
+            "PetitAutoWoodcutting": {
+              "custom_action_param": {
+                "species_mode": "fruit_only"
+              }
+            }
+          }
+        },
+        {
+          "name": "plain_only",
+          "label": "仅普通树（跳过果树）",
+          "pipeline_override": {
+            "PetitAutoWoodcutting": {
+              "custom_action_param": {
+                "species_mode": "plain_only"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Wood_MaxTrees": {
+      "type": "input",
+      "label": "单次最大采集棵数",
+      "description": "本次运行最多处理的树木数量，0 表示不限（采完全岛未完成目标），范围 0–500。",
+      "inputs": [
+        {
+          "name": "max_trees",
+          "label": "最大棵数（0=不限，0–500）",
+          "pipeline_type": "int",
+          "default": "0",
+          "verify": "^([0-9]|[1-9][0-9]|[1-4][0-9][0-9]|500)$",
+          "pattern_msg": "请输入 0 到 500 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitAutoWoodcutting": {
+          "custom_action_param": {
+            "max_trees": "{max_trees}"
+          }
+        }
+      }
+    },
+    "Wood_HitsPerTree": {
+      "type": "input",
+      "label": "每棵树挥斧次数",
+      "description": "到达目标树位后连续挥斧的次数，范围 1–8，默认 3（仅摇果模式下跳过挥斧）。",
+      "inputs": [
+        {
+          "name": "hits_per_tree",
+          "label": "挥斧次数（1–8）",
+          "pipeline_type": "int",
+          "default": "3",
+          "verify": "^[1-8]$",
+          "pattern_msg": "请输入 1 到 8 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitAutoWoodcutting": {
+          "custom_action_param": {
+            "hits_per_tree": "{hits_per_tree}"
+          }
+        }
+      }
+    },
+    "Wood_TargetsPerReprobe": {
+      "type": "input",
+      "label": "开图纠偏间隔（棵数）",
+      "description": "每完成 N 棵树主动打开一次大地图重定位玩家箭头以消除漂移，范围 3–15，默认 7。",
+      "inputs": [
+        {
+          "name": "targets_per_reprobe",
+          "label": "目标间隔（3–15）",
+          "pipeline_type": "int",
+          "default": "7",
+          "verify": "^([3-9]|1[0-5])$",
+          "pattern_msg": "请输入 3 到 15 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitAutoWoodcutting": {
+          "custom_action_param": {
+            "targets_per_reprobe": "{targets_per_reprobe}"
+          }
+        }
+      }
+    },
+    "Wood_SigmaReprobeThresh": {
+      "type": "select",
+      "label": "位姿不确定度纠偏阈值（格）",
+      "description": "当航位推算位置标准差 sigma_xy 超过该瓦片格阈值时立即开图纠偏，默认 1.6 格。",
+      "default_case": "1.6",
+      "cases": [
+        {
+          "name": "1.0",
+          "label": "1.0 格（高精度，频繁纠偏）",
+          "pipeline_override": {
+            "PetitAutoWoodcutting": {
+              "custom_action_param": {
+                "sigma_reprobe_thresh": 1.0
+              }
+            }
+          }
+        },
+        {
+          "name": "1.2",
+          "label": "1.2 格（较严格）",
+          "pipeline_override": {
+            "PetitAutoWoodcutting": {
+              "custom_action_param": {
+                "sigma_reprobe_thresh": 1.2
+              }
+            }
+          }
+        },
+        {
+          "name": "1.6",
+          "label": "1.6 格（平衡，推荐）",
+          "pipeline_override": {
+            "PetitAutoWoodcutting": {
+              "custom_action_param": {
+                "sigma_reprobe_thresh": 1.6
+              }
+            }
+          }
+        },
+        {
+          "name": "2.0",
+          "label": "2.0 格（较宽松）",
+          "pipeline_override": {
+            "PetitAutoWoodcutting": {
+              "custom_action_param": {
+                "sigma_reprobe_thresh": 2.0
+              }
+            }
+          }
+        },
+        {
+          "name": "2.5",
+          "label": "2.5 格（低开销）",
+          "pipeline_override": {
+            "PetitAutoWoodcutting": {
+              "custom_action_param": {
+                "sigma_reprobe_thresh": 2.5
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Wood_AutoInitIfMissing": {
+      "type": "switch",
+      "label": "无缓存时自动初始化建图",
+      "description": "未匹配到当前岛屿离线缓存时自动执行初始化建图流程。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitAutoWoodcutting": {
+              "custom_action_param": {
+                "auto_init_if_missing": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭（直接停止报错）",
+          "pipeline_override": {
+            "PetitAutoWoodcutting": {
+              "custom_action_param": {
+                "auto_init_if_missing": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Wood_AutoUpdateOnLowNcc": {
+      "type": "switch",
+      "label": "低匹配度自动增量更新地图",
+      "description": "大地图匹配相关性偏低（可能刚重新装修或换季）时自动触发增量更新；关闭时仅记录警告继续。",
+      "default_case": "off",
+      "cases": [
+        {
+          "name": "off",
+          "label": "关闭（仅告警，推荐）",
+          "pipeline_override": {
+            "PetitAutoWoodcutting": {
+              "custom_action_param": {
+                "auto_update_on_low_ncc": false
+              }
+            }
+          }
+        },
+        {
+          "name": "on",
+          "label": "开启（自动增量刷新）",
+          "pipeline_override": {
+            "PetitAutoWoodcutting": {
+              "custom_action_param": {
+                "auto_update_on_low_ncc": true
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Wood_AutoEat": {
+      "type": "switch",
+      "label": "零饥饿自动补食",
+      "description": "检测到饥饿归零或低体力提示时自动进食；无可用食物时安全停机。",
+      "default_case": "on",
+      "cases": [
+        {
+          "name": "on",
+          "label": "开启（推荐）",
+          "pipeline_override": {
+            "PetitAutoWoodcutting": {
+              "custom_action_param": {
+                "auto_eat": true
+              }
+            }
+          }
+        },
+        {
+          "name": "off",
+          "label": "关闭",
+          "pipeline_override": {
+            "PetitAutoWoodcutting": {
+              "custom_action_param": {
+                "auto_eat": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Wood_ResetDailyProgress": {
+      "type": "switch",
+      "label": "启动前重置今日进度",
+      "description": "清空当前岛屿今日已完成树木记录并从头规划路线（默认按日自动断点续采）。",
+      "default_case": "off",
+      "cases": [
+        {
+          "name": "off",
+          "label": "关闭（断点续采，推荐）",
+          "pipeline_override": {
+            "PetitAutoWoodcutting": {
+              "custom_action_param": {
+                "reset_daily_progress": false
+              }
+            }
+          }
+        },
+        {
+          "name": "on",
+          "label": "开启（重新遍历）",
+          "pipeline_override": {
+            "PetitAutoWoodcutting": {
+              "custom_action_param": {
+                "reset_daily_progress": true
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Wood_AssumeMinZoom": {
+      "type": "switch",
+      "label": "无障碍模式假定已缩至最小档",
+      "description": "仅影响无障碍单指模式：开图定位与纠偏时跳过手动双指捏合等待。",
+      "default_case": "off",
+      "cases": [
+        {
+          "name": "off",
+          "label": "关闭（等待手动缩放，推荐）",
+          "pipeline_override": {
+            "PetitAutoWoodcutting": {
+              "custom_action_param": {
+                "assume_min_zoom": false
+              }
+            }
+          }
+        },
+        {
+          "name": "on",
+          "label": "开启（跳过等待）",
+          "pipeline_override": {
+            "PetitAutoWoodcutting": {
+              "custom_action_param": {
+                "assume_min_zoom": true
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Wood_NavTimeoutPerTreeS": {
+      "type": "input",
+      "label": "单棵树寻路超时（秒）",
+      "description": "前往单棵目标树的最长允许秒数，超时将尝试脱困/跳过，范围 5–180，默认 45。",
+      "inputs": [
+        {
+          "name": "nav_timeout_per_tree_s",
+          "label": "超时秒数（5–180）",
+          "pipeline_type": "int",
+          "default": "45",
+          "verify": "^([5-9]|[1-9][0-9]|1[0-7][0-9]|180)$",
+          "pattern_msg": "请输入 5 到 180 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitAutoWoodcutting": {
+          "custom_action_param": {
+            "nav_timeout_per_tree_s": "{nav_timeout_per_tree_s}"
+          }
+        }
+      }
+    },
+    "Wood_MaxTotalMinutes": {
+      "type": "input",
+      "label": "总运行时间上限（分钟）",
+      "description": "本次自动砍树任务的最长运行分钟数，范围 1–360，默认 60。",
+      "inputs": [
+        {
+          "name": "max_total_minutes",
+          "label": "最长分钟数（1–360）",
+          "pipeline_type": "int",
+          "default": "60",
+          "verify": "^([1-9]|[1-9][0-9]|[12][0-9][0-9]|3[0-5][0-9]|360)$",
+          "pattern_msg": "请输入 1 到 360 之间的整数"
+        }
+      ],
+      "pipeline_override": {
+        "PetitAutoWoodcutting": {
+          "custom_action_param": {
+            "max_total_minutes": "{max_total_minutes}"
+          }
+        }
+      }
     }
   },
   "preset": [
@@ -3454,6 +4256,72 @@
             "Explore_PauseOnChoice": "on",
             "Explore_MaxMinutes": {
               "max_minutes": "0"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "AutoWoodcutting",
+      "label": "自动砍树摇果",
+      "description": "自动识别当前岛屿离线地图缓存并按先摇果后砍树策略遍历采集，挥斧/摇果后自动清扫地面掉落物，每 7 棵或不确定度超 1.6 格自动开图纠偏；首次建图与结束后关闭游戏默认取消勾选（无缓存时也会自动建图）。",
+      "controller": [
+        "petit_android"
+      ],
+      "task": [
+        {
+          "name": "PetitIslandMapInit",
+          "enabled": false,
+          "option": {
+            "MapInit_GridSize": "3x3",
+            "MapInit_RunAutoCalibration": "on",
+            "MapInit_PreserveOverrides": "on",
+            "MapInit_AssumeMinZoom": "off",
+            "MapInit_ManualZoomGraceS": {
+              "manual_zoom_grace_s": "8"
+            },
+            "MapInit_FallbackName": {
+              "fallback_island_name": "island"
+            }
+          }
+        },
+        {
+          "name": "PetitAutoWoodcutting",
+          "enabled": true,
+          "option": {
+            "Wood_IslandId": {
+              "island_id": ""
+            },
+            "Wood_SpeciesMode": "shake_then_chop",
+            "Wood_MaxTrees": {
+              "max_trees": "0"
+            },
+            "Wood_HitsPerTree": {
+              "hits_per_tree": "3"
+            },
+            "Wood_TargetsPerReprobe": {
+              "targets_per_reprobe": "7"
+            },
+            "Wood_SigmaReprobeThresh": "1.6",
+            "Wood_AutoInitIfMissing": "on",
+            "Wood_AutoUpdateOnLowNcc": "off",
+            "Wood_AutoEat": "on",
+            "Wood_ResetDailyProgress": "off",
+            "Wood_AssumeMinZoom": "off",
+            "Wood_NavTimeoutPerTreeS": {
+              "nav_timeout_per_tree_s": "45"
+            },
+            "Wood_MaxTotalMinutes": {
+              "max_total_minutes": "60"
+            }
+          }
+        },
+        {
+          "name": "PetitStopApp",
+          "enabled": false,
+          "option": {
+            "StopApp_Package": {
+              "package": "com.miHoYo.Planet"
             }
           }
         }

@@ -10,13 +10,13 @@
 
 | 组件 | 上游仓库 / 版本 | 许可证 | 许可文件 | 用途说明 |
 | :--- | :--- | :--- | :--- | :--- |
-| **MaaFwApp** | [Aliothmoon/MaaFwApp](https://github.com/Aliothmoon/MaaFwApp) | `AGPL-3.0-only` | [LICENSE](LICENSE) · [licenses/MaaFwApp-AGPL-3.0.txt](licenses/MaaFwApp-AGPL-3.0.txt) | Android 宿主客户端基础框架（本项目在此基础上独立二开：默认关闭遥测且强制零截图本地脱敏、新增无障碍后端、三层资源覆写、实机校准与温控守卫） |
+| **MaaFwApp** | [Aliothmoon/MaaFwApp](https://github.com/Aliothmoon/MaaFwApp) | `AGPL-3.0-only` | [LICENSE](LICENSE) · [licenses/MaaFwApp-AGPL-3.0.txt](licenses/MaaFwApp-AGPL-3.0.txt) | Android 宿主客户端基础框架（本项目在此基础上独立二开：默认关闭遥测与截图上报且全量本地脱敏、新增无障碍后端、三层资源覆写、实机校准与温控守卫） |
 | **MaaPetit** | [architect9331/MaaPetit](https://github.com/architect9331/MaaPetit) | `AGPL-3.0-only` | [LICENSE](LICENSE) | 进服启动状态机、日常领奖、钓鱼与多光照水域分割、海岸赶海巡逻、信标寻路、常驻探索辅助（烹饪/拾取/捕虫/钳子/节拍演奏）等算法参考；37 张无键帽图像模板、默认应用图标与 `redeem_codes.json` 内置兑换码清单来源 |
 | **XXB** | [mywen35-beep/XXB](https://github.com/mywen35-beep/XXB)（2026-12-05 `main` 分支） | `GPL-3.0-only` / 模型导出元数据标注 `Ultralytics AGPL-3.0` | [LICENSE](LICENSE) | 咬钩图标模板（`bite_icon.png`）、鱼线变红防断线思路，以及可选鱼影检测模型 `fish_n_640.onnx`（与本项目 AGPL-3.0-only 第 13 条兼容；模型缺失时自动降级） |
 | **MaaFramework** | [MaaXYZ/MaaFramework](https://github.com/MaaXYZ/MaaFramework) `v5.16.1`（`arm64-v8a`） | `LGPL-3.0-only` | [licenses/MaaFramework-LGPL-3.0.md](licenses/MaaFramework-LGPL-3.0.md) | 图像识别与自动化核心运行时、Native Controller、Custom Controller、AgentServer 与内置 OCR / ONNX 推理 |
 | **MaaCommonAssets** | [MaaXYZ/MaaCommonAssets](https://github.com/MaaXYZ/MaaCommonAssets/tree/dabcd4681ac990dc4361de26416d986abd80e4aa/OCR/ppocr_v6/small)（`dabcd4681ac990dc4361de26416d986abd80e4aa`） | `MIT` | [licenses/MaaCommonAssets-MIT.txt](licenses/MaaCommonAssets-MIT.txt) | 预打包 `PP-OCRv6 small` ONNX 模型与字典分发 |
 | **PaddleOCR** | [PaddlePaddle/PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) | `Apache-2.0` | [licenses/PaddleOCR-Apache-2.0.txt](licenses/PaddleOCR-Apache-2.0.txt) | `PP-OCRv6 small` 模型上游权重与词典来源 |
-| **sentry-android-core** | [getsentry/sentry-java](https://github.com/getsentry/sentry-java) `8.58.0` | `MIT` | [licenses/Sentry-MIT.txt](licenses/Sentry-MIT.txt) | 可选匿名崩溃与脱敏失败诊断上报 SDK（默认关闭 opt-in，禁用 `auto-init`，零截图与零附件上传，兼容自建 GlitchTip；与 `AGPL-3.0-only` 兼容） |
+| **sentry-android-core** | [getsentry/sentry-java](https://github.com/getsentry/sentry-java) `8.58.0` | `MIT` | [licenses/Sentry-MIT.txt](licenses/Sentry-MIT.txt) | 可选匿名崩溃与脱敏失败诊断上报 SDK（默认关闭 opt-in，禁用 `auto-init`，默认零截图与零附件；仅在额外单独开启二级故障截图开关后附带最多 1 张涂黑右下角 UID 且 `<= 250 KiB` 的 JPEG，兼容自建 GlitchTip；与 `AGPL-3.0-only` 兼容） |
 
 > 注：上游 `MaaPetit` 桌面客户端使用的 `MistEO/MXU` **未被** PetitMeow 引入，因此本仓库未复制 `MXU-AGPL-3.0.txt`。
 

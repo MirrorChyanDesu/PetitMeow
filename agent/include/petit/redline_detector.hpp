@@ -14,19 +14,27 @@ bool red_lines_compatible(const Segment& a, const Segment& b,
                           double max_angle_deg = 18.0,
                           double max_perp_px = 24.0);
 
-// 单轮收竿红线区域锁定器：连续 2 帧观测到几何兼容线段后锁定外扩 (±110, ±75) 搜索区，
-// 降低远处红屋顶/灯笼/NPC 误触发概率；锁定区漏检时回退全 ROI 并重置。
+// 单轮收竿红线动态窗口锁定器：连续 2 帧观测到几何兼容线段后锁定围绕活跃线段的紧凑
+// 动态追踪窗 (±96*s, ±64*s)，命中后随鱼线移动平滑更新；漏检时当帧回退全 ROI 并重置。
 class RoundLineLock {
 public:
+    static constexpr double kPadX720 = 96.0;
+    static constexpr double kPadY720 = 64.0;
+
     explicit RoundLineLock(Rect bounds, double scale = 1.0);
 
     void set_bounds(Rect bounds, double scale = 1.0);
     void reset();
     std::optional<Rect> observe(const std::optional<Segment>& line);
     std::optional<Rect> region() const { return region_; }
+    std::optional<Segment> last_line() const { return anchor_; }
     int samples() const { return samples_; }
+    int pad_x() const;
+    int pad_y() const;
 
 private:
+    std::optional<Rect> build_window_for_box(const Rect& box) const;
+
     Rect bounds_{};
     double scale_ = 1.0;
     std::optional<Rect> region_;

@@ -102,7 +102,11 @@ fun RunnerEvent.toLogText(taskLabel: String? = null): String = when (this) {
     is RunnerEvent.Log -> message
     is RunnerEvent.Progress -> "${taskLabel?.takeIf(String::isNotBlank) ?: taskName} $completed/$total"
     is RunnerEvent.Focus -> focusPlainText(focus.content)
-    is RunnerEvent.AgentOutput -> if (fromStderr) line else (parseStructuredAgentLine(line)?.text ?: line)
+    is RunnerEvent.AgentOutput -> when {
+        fromStderr -> line
+        isPetitMetricLine(line) -> ""
+        else -> parseStructuredAgentLine(line)?.text ?: line
+    }
     is RunnerEvent.AgentConnected -> label
     // 这里出的是裸 String，没有本地化入口；留空让屏保保持上一句，这句在运行日志里看
     is RunnerEvent.AgentExited -> ""

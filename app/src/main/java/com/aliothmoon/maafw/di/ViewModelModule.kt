@@ -4,6 +4,7 @@ import com.aliothmoon.maafw.log.AppLogDetailViewModel
 import com.aliothmoon.maafw.log.AppLogViewModel
 import com.aliothmoon.maafw.log.RunLogArchiveViewModel
 import com.aliothmoon.maafw.log.RunLogDetailViewModel
+import com.aliothmoon.maafw.map.IslandMapViewModel
 import com.aliothmoon.maafw.notification.LiveStyleViewModel
 import com.aliothmoon.maafw.notification.NotificationSettingsViewModel
 import com.aliothmoon.maafw.schedule.ScheduleViewModel
@@ -28,6 +29,7 @@ val viewModelModule = module {
     viewModelOf(::NotificationSettingsViewModel)
     viewModelOf(::LiveStyleViewModel)
     viewModelOf(::WallpaperViewModel)
+    viewModel { IslandMapViewModel(get()) }
     singleOf(::SessionViewModel)
     single {
         SessionMessagePresenter(

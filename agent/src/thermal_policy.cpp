@@ -52,8 +52,10 @@ bool ThermalPolicy::poll_now(std::string* out_error) {
     const JsonValue& root = parsed.value;
     ThermalState next{};
     next.valid = true;
+    bool has_temp = false;
     if (const auto* tv = root.find("temp_c"); tv && tv->is_number()) {
         next.temp_c = tv->as_double();
+        has_temp = true;
     }
     if (const auto* uv = root.find("updated_ms"); uv && uv->is_number()) {
         next.updated_ms = uv->as_int64();
@@ -67,6 +69,17 @@ bool ThermalPolicy::poll_now(std::string* out_error) {
         double fs = 0.5;
         if (const auto* fv = root.find("fps_scale"); fv && fv->is_number()) {
             fs = std::clamp(fv->as_double(), 0.1, 1.0);
+        }
+        next.fps_scale = fs;
+    } else if (has_temp && state_.valid && state_.level != ThermalLevel::Normal &&
+               next.temp_c > kRecoverTempC) {
+        // 迟滞恢复：处于 Throttle/Pause 后需降至 <= 41.5°C 才恢复全速 Normal，避免 44°C 附近抖动。
+        next.level = ThermalLevel::Throttle;
+        double fs = 0.5;
+        if (const auto* fv = root.find("fps_scale"); fv && fv->is_number()) {
+            fs = std::clamp(fv->as_double(), 0.1, 0.5);
+        } else if (state_.level == ThermalLevel::Throttle && state_.fps_scale > 0.0) {
+            fs = std::clamp(state_.fps_scale, 0.1, 0.5);
         }
         next.fps_scale = fs;
     } else {

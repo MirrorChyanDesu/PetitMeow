@@ -30,13 +30,29 @@ struct BiteDetectStats {
     int searched_area_px = 0;
 };
 
+// 超快 HSV 等咬钩门控结果（总采样严格 < 2,000 px，目标耗时 < 0.2 ms/frame）。
+struct BiteGateResult {
+    bool triggered = false;
+    bool ring_triggered = false;
+    bool ring_confirmed = false;
+    bool bobber_triggered = false;
+    double gold_ring_ratio = 0.0;
+    double bobber_gold_ratio = 0.0;
+    double bobber_bright_ratio = 0.0;
+    int bobber_gold_hits = 0;
+    int sampled_pixels = 0;
+    double elapsed_ms = 0.0;
+};
+
 class BiteDetector {
 public:
     static constexpr double kCcThreshold = 0.78;
     static constexpr double kSqThreshold = 0.70;
     static constexpr double kCoarseMargin = 0.14; // coarse_thresh = 0.64
     static constexpr double kGoldRingRatioThreshold = 0.55;
+    static constexpr double kGoldRingGateThreshold = 0.25;
     static constexpr double kGoldRingMaxInnerRatio = 0.35;
+    static constexpr int kGateMaxSampledPixels = 1999;
     static constexpr std::array<double, 8> kScales = {0.72, 0.80, 0.88, 0.96, 1.00, 1.08, 1.18, 1.30};
 
     BiteDetector() = default;
@@ -53,6 +69,11 @@ public:
     std::optional<BiteHit> detect(const ImageView& frame,
                                   const CoordMapper& mapper,
                                   BiteDetectStats* out_stats = nullptr);
+
+    // WaitBite 超快 HSV 门控：采样主动作钮外圈亮金环 + 紧凑浮标邻域（或无 hint 时稀疏网格），总计 < 2,000 px。
+    static BiteGateResult evaluate_bite_gate(const ImageView& frame_bgr,
+                                             const CoordMapper& mapper,
+                                             std::optional<Point> bobber_hint = std::nullopt);
 
     // 手机端等咬钩兜底判据：检测主动作大圆钮外圈亮金脉冲环占比（36 点采样，排除实心亮金铺屏）。
     static double cast_button_gold_ring_ratio(const ImageView& frame_bgr, const CoordMapper& mapper);
@@ -79,5 +100,12 @@ private:
     std::vector<ScaledTemplate> templates_full_;
     std::vector<ScaledTemplate> templates_half_;
 };
+
+// 自由函数便捷入口：直接转发至 BiteDetector::evaluate_bite_gate。
+inline BiteGateResult evaluate_bite_gate(const ImageView& frame_bgr,
+                                         const CoordMapper& mapper,
+                                         std::optional<Point> bobber_hint = std::nullopt) {
+    return BiteDetector::evaluate_bite_gate(frame_bgr, mapper, bobber_hint);
+}
 
 } // namespace petit

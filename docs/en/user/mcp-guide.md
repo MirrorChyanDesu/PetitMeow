@@ -11,11 +11,11 @@ PetitMeow embeds a **purely local, zero-third-party-HTTP-dependency** MCP (Model
 
 ---
 
-## 1. Capability Overview (48 Tools + 5 Read-Only Resources)
+## 1. Capability Overview (51 Tools + 5 Read-Only Resources)
 
 All tools are gated by three independent permission tiers. Enabling the MCP server activates only the read-only tier by default; write and virtual-display control tiers remain off until explicitly toggled, and tier changes **take effect immediately without restarting the listening port**.
 
-### 1.1 Read-Only Tier `READ_ONLY` (12 Tools, Enabled by Default)
+### 1.1 Read-Only Tier `READ_ONLY` (14 Tools, Enabled by Default)
 
 | # | Tool Name | Purpose |
 | ---: | :--- | :--- |
@@ -31,54 +31,59 @@ All tools are gated by three independent permission tiers. Enabling the MCP serv
 | 10 | `get_session_overrides` | Inspect current in-memory transient `pipeline_override` hot-override entries |
 | 11 | `get_device_and_backend_info` | Device model, Android API level, resolution/safe-area insets, backend authorization, battery, thermal tier, and FGS state |
 | 12 | `get_anchor_overrides` | Inspect 720p default baselines, mapped device pixels, and `overrides/` values for all 18 points + 33 ROIs |
+| 13 | `list_cached_islands` | List cached island maps under `<piRoot>/cache/islands/` with display name, object/tree counts, override `revision`, zone counts, and updated timestamp |
+| 14 | `get_island_map_summary` | Return species counts, active vs. excluded trees under current include/exclude zones, daily progress, calibration constants, and live pose for an `island_id` (**PII-safe**: omits `self_player_name` and emits boolean `has_self_player_name` instead) |
 
-### 1.2 Configuration & Asset Write Tier `CONFIG_WRITE` (13 Tools, Off by Default)
+### 1.2 Configuration & Asset Write Tier `CONFIG_WRITE` (14 Tools, Off by Default)
 
 | # | Tool Name | Purpose |
 | ---: | :--- | :--- |
-| 13 | `set_task_enabled` | Enable or disable a specified task (auto-backup) |
-| 14 | `add_task` | Add a public task to a config page (optional insertion index and initial options) |
-| 15 | `remove_task` | Remove a specified task from a config page (auto-backup) |
-| 16 | `reorder_tasks` | Reorder tasks by passing the complete list (rejects missing, duplicate, or unknown entries) |
-| 17 | `set_task_option` | Modify and validate a specified task option value |
-| 18 | `set_page_loop` | Configure page queue loop settings (`enabled` / `count` / `interval_secs` / `stop_on_error`) |
-| 19 | `apply_task_config_batch` | Atomically apply 1..50 config mutations; validates a deep copy first—zero writes on any failure, exactly 1 backup on success |
-| 20 | `restore_config_backup` | Strictly validate backup filename via regex and restore (backs up current config first, then atomic swap) |
-| 21 | `manage_session_overrides` | Manage in-memory `pipeline_override` hot overrides (`get`/`set`/`delete`/`clear`, max 64 entries) |
-| 22 | `reload_runtime` | While idle, validate `interface.json`, hot-reload project resources, and refresh offline OCR sessions |
-| 23 | `set_anchor_override` | Atomically write a point/ROI override (validates `Anchor` enum and 720p bounds, backs up first) |
-| 24 | `reset_anchor_overrides` | Reset specific keys, a module, or all anchor overrides (backs up first) |
-| 25 | `manage_redeem_codes` | Query, append, remove, or clear custom gift codes (deduplicated against built-in codes; returns scrubbed summary) |
+| 15 | `set_task_enabled` | Enable or disable a specified task (auto-backup) |
+| 16 | `add_task` | Add a public task to a config page (optional insertion index and initial options) |
+| 17 | `remove_task` | Remove a specified task from a config page (auto-backup) |
+| 18 | `reorder_tasks` | Reorder tasks by passing the complete list (rejects missing, duplicate, or unknown entries) |
+| 19 | `set_task_option` | Modify and validate a specified task option value |
+| 20 | `set_page_loop` | Configure page queue loop settings (`enabled` / `count` / `interval_secs` / `stop_on_error`) |
+| 21 | `apply_task_config_batch` | Atomically apply 1..50 config mutations; validates a deep copy first—zero writes on any failure, exactly 1 backup on success |
+| 22 | `restore_config_backup` | Strictly validate backup filename via regex and restore (backs up current config first, then atomic swap) |
+| 23 | `manage_session_overrides` | Manage in-memory `pipeline_override` hot overrides (`get`/`set`/`delete`/`clear`, max 64 entries) |
+| 24 | `reload_runtime` | While idle, validate `interface.json`, hot-reload project resources, and refresh offline OCR sessions |
+| 25 | `set_anchor_override` | Atomically write a point/ROI override (validates `Anchor` enum and 720p bounds, backs up first) |
+| 26 | `reset_anchor_overrides` | Reset specific keys, a module, or all anchor overrides (backs up first) |
+| 27 | `manage_redeem_codes` | Query, append, remove, or clear custom gift codes (deduplicated against built-in codes; returns scrubbed summary) |
+| 28 | `set_map_overrides` | Atomically update `user_overrides.json` for a cached island (`include_zones`, `exclude_zones`, `excluded_ids`, `force_included_ids`, `reset_false_positives`, `clear_zones`); writes a pre-write backup **`user_overrides.backup.json`** and increments **`revision++`** for live zero-restart agent hot-reload |
 
 ### 1.3 Virtual Display, Game Control & Vision Probe Tier `VIRTUAL_DISPLAY_CONTROL` (23 Tools, Off by Default)
 
 > Strictly locked by default to `MaaFwVirtualDisplay` (`displayId > 0`). **Unattended touch input on primary `Display #0` is strictly forbidden.** Screenshots default to `mask_uid=true`, automatically blacking out the bottom-right UID area. The Accessibility foreground backend supports single-finger input only; `game_multi_touch` returns `unsupported_backend`.
+>
+> **Underlying `--probe` note**: The offline Native Agent probe protocol (`libpetit_agent.so --probe` / host `petit_probe`) now exposes **7 ops**: `inspect_water_vision`, `match_template_region`, `sample_region_colors`, `detect_incoming_call`, `detect_game_state`, `test_template`, plus **`nav_detect`** (`mode = objects | arrow | dhash | all` for offline map voxel object, player arrow, and island fingerprint checks).
 
 | # | Tool Name | Purpose |
 | ---: | :--- | :--- |
-| 26 | `get_virtual_display_status` | Query background virtual display `displayId`, resolution/DPI, target app install state, and top activity |
-| 27 | `capture_game_screen` | Capture the game screen (bottom-right UID masked by default; optional `draw_grid`, `jpeg`, and `inline_base64` image block) |
-| 28 | `move_camera` | Drag camera in equal clamped segments from safe origin `(660, 290)` (accepts `dx`/`dy` or `degrees`) |
-| 29 | `game_click` | Normalized `1280×720` tap or long-press (`try/finally` guarantees finger release) |
-| 30 | `run_task_entry` | Synchronously run a single public task (`5..300s` timeout guard) |
-| 31 | `start_task` | Asynchronously start a single public task (`10..28800s`) |
-| 32 | `start_task_queue` | Asynchronously run a sequential queue of 1..20 tasks (supports looping and start index) |
-| 33 | `stop_task` | Gracefully stop the currently running task or queue |
-| 34 | `restart_task` | Stop previous task + optional `reload_runtime` + relaunch config page or specified task |
-| 35 | `inspect_water_vision` | Offline C++ probe: coastal/river water segmentation, fish shadows, and beach collectibles |
-| 36 | `ocr_game_region` | MaaFramework PP-OCRv6 offline region OCR (filters out bottom-right UID box and scrubs output) |
-| 37 | `sample_region_colors` | Sample ROI BGR/HSV stats, channel ratios/diffs, cream-bubble ratio, and dark-capsule ratio |
-| 38 | `match_template_region` | Multi-scale template matching (`CCoeffNormed` + `1-SqDiffNormed`) |
-| 39 | `detect_game_state` | Single-frame scene summary (dialogue/bubble/capsule/jump/bite/gold-ring/bug/bobber/stamina/incoming-call/fish shadows) |
-| 40 | `manage_virtual_display` | Create, recreate, or close `MaaFwVirtualDisplay`, and launch, focus, or stop the target app inside it |
-| 41 | `game_joystick_move` | Sustained virtual-joystick movement (center `(266, 523)`, supports angle / 8-direction / `dx,dy` and optional auto-jump) |
-| 42 | `game_swipe` | Single-finger smoothly interpolated swipe (`try/finally` guarantees finger release) |
-| 43 | `game_hold_and_capture` | Press-and-hold while capturing frames (for sampling fishing aim, sneaking, or other held states) |
-| 44 | `game_multi_touch` | Restricted two-finger pinch gesture (contact slots `0/1`, duration `<= 2s`) |
-| 45 | `game_input_text` | Input text into the virtual-display target window (optional auto-dismiss of Unity bottom bar; logs scrubbed) |
-| 46 | `capture_burst_frames` | High-speed burst or condition-triggered frame capture (`2..20` frames, UID masked by default) |
-| 47 | `crop_and_test_template` | Crop a candidate template, score it across positive/negative frames with C++ matching, and optionally save to `overrides/images/` |
-| 48 | `wait_for_ui_state` | Server-side polling wait for OCR, template match, frame stability, or `detect_game_state` condition (`1..30s`) |
+| 29 | `get_virtual_display_status` | Query background virtual display `displayId`, resolution/DPI, target app install state, and top activity |
+| 30 | `capture_game_screen` | Capture the game screen (bottom-right UID masked by default; optional `draw_grid`, `jpeg`, and `inline_base64` image block) |
+| 31 | `move_camera` | Drag camera in equal clamped segments from safe origin `(660, 290)` (accepts `dx`/`dy` or `degrees`) |
+| 32 | `game_click` | Normalized `1280×720` tap or long-press (`try/finally` guarantees finger release) |
+| 33 | `run_task_entry` | Synchronously run a single public task (`5..300s` timeout guard) |
+| 34 | `start_task` | Asynchronously start a single public task (`10..28800s`) |
+| 35 | `start_task_queue` | Asynchronously run a sequential queue of 1..20 tasks (supports looping and start index) |
+| 36 | `stop_task` | Gracefully stop the currently running task or queue |
+| 37 | `restart_task` | Stop previous task + optional `reload_runtime` + relaunch config page or specified task |
+| 38 | `inspect_water_vision` | Offline C++ probe: coastal/river water segmentation, fish shadows, and beach collectibles |
+| 39 | `ocr_game_region` | MaaFramework PP-OCRv6 offline region OCR (filters out bottom-right UID box and scrubs output) |
+| 40 | `sample_region_colors` | Sample ROI BGR/HSV stats, channel ratios/diffs, cream-bubble ratio, and dark-capsule ratio |
+| 41 | `match_template_region` | Multi-scale template matching (`CCoeffNormed` + `1-SqDiffNormed`) |
+| 42 | `detect_game_state` | Single-frame scene summary (dialogue/bubble/capsule/jump/bite/gold-ring/bug/bobber/stamina/incoming-call/fish shadows) |
+| 43 | `manage_virtual_display` | Create, recreate, or close `MaaFwVirtualDisplay`, and launch, focus, or stop the target app inside it |
+| 44 | `game_joystick_move` | Sustained virtual-joystick movement (center `(266, 523)`, supports angle / 8-direction / `dx,dy` and optional auto-jump) |
+| 45 | `game_swipe` | Single-finger smoothly interpolated swipe (`try/finally` guarantees finger release) |
+| 46 | `game_hold_and_capture` | Press-and-hold while capturing frames (for sampling fishing aim, sneaking, or other held states) |
+| 47 | `game_multi_touch` | Restricted two-finger pinch gesture (contact slots `0/1`, duration `<= 2s`) |
+| 48 | `game_input_text` | Input text into the virtual-display target window (optional auto-dismiss of Unity bottom bar; logs scrubbed) |
+| 49 | `capture_burst_frames` | High-speed burst or condition-triggered frame capture (`2..20` frames, UID masked by default) |
+| 50 | `crop_and_test_template` | Crop a candidate template, score it across positive/negative frames with C++ matching, and optionally save to `overrides/images/` |
+| 51 | `wait_for_ui_state` | Server-side polling wait for OCR, template match, frame stability, or `detect_game_state` condition (`1..30s`) |
 
 ### 1.4 Read-Only MCP Resources (5 Total)
 

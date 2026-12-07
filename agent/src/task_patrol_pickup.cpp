@@ -286,7 +286,7 @@ CoastalPickupResult run_coastal_pickup(TaskContext& ctx, const CoastalPickupConf
                     const double s = std::max(0.25, ctx.mapper->scale());
                     const auto cands = detect_beach_collectibles(fv, ocean.mask_small.view());
                     for (const auto& cand : cands) {
-                        if (cand.saliency < 36.0 || cand.area_px_720 < 80 || cand.area_px_720 > 2600) {
+                        if (cand.saliency < 28.0 || cand.area_px_720 < 80 || cand.area_px_720 > 8500) {
                             continue;
                         }
                         const double cx_720 = static_cast<double>(cand.center.x) * (1280.0 / std::max(1, fv.width()));

@@ -13,7 +13,7 @@ Documentation is organized into mirrored **Simplified Chinese (`docs/zh/`)** and
 | 完整用户手册与 FAQ / Complete User Manual & FAQ | [manual.md](zh/user/manual.md) | [manual.md](en/user/manual.md) |
 | 三后端配置与降级 / Control Backends & Fallback | [setup-backends.md](zh/user/setup-backends.md) | [setup-backends.md](en/user/setup-backends.md) |
 | 实机校准与 51 槽位 / Live Calibration & 51 Slots | [calibration-guide.md](zh/user/calibration-guide.md) | [calibration-guide.md](en/user/calibration-guide.md) |
-| 本地 MCP 服务（48 工具）/ Local MCP Server (48 Tools) | [mcp-guide.md](zh/user/mcp-guide.md) | [mcp-guide.md](en/user/mcp-guide.md) |
+| 本地 MCP 服务（51 工具）/ Local MCP Server (51 Tools) | [mcp-guide.md](zh/user/mcp-guide.md) | [mcp-guide.md](en/user/mcp-guide.md) |
 
 ## 开发参考 / Developer Reference
 

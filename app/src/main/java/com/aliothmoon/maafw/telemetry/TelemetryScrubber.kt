@@ -108,6 +108,19 @@ object TelemetryScrubber {
         "span.id",
         "failure.node_id",
         "terminal_failure.node_id",
+        "island_id",
+        "error_code",
+        "error.code",
+        "task_group",
+        "task.group",
+        "display_mode",
+        "display.mode",
+        "thermal_level",
+        "thermal.level",
+        "fps_avg",
+        "fps_p50",
+        "fps_p95",
+        "step_count",
     )
 
     /** 已知脱敏占位符，避免重复或嵌套替换破坏前缀结构 */
@@ -167,6 +180,37 @@ object TelemetryScrubber {
         hint.screenshot = null
         hint.viewHierarchy = null
         hint.clearAttachments()
+    }
+
+    /**
+     * 按二级开关净化 Hint 附件：
+     * - 始终清空 Sentry SDK 自动截屏（未涂黑 UID）与视图树；
+     * - `allowMaskedSnapshot == false`（默认）：调用 [stripAttachments] 清空全部附件；
+     * - `allowMaskedSnapshot == true`：仅允许保留最多 1 份 `masked_error_snapshot.jpg`（`image/jpeg` 且 `<= maxSnapshotBytes`）。
+     */
+    fun sanitizeAttachments(
+        hint: Hint,
+        allowMaskedSnapshot: Boolean,
+        maxSnapshotBytes: Int = RunDiagnosticsStore.MAX_SCREENSHOT_BYTES,
+    ) {
+        if (!allowMaskedSnapshot) {
+            stripAttachments(hint)
+            return
+        }
+        hint.screenshot = null
+        hint.viewHierarchy = null
+        val allowed = hint.attachments.firstOrNull { attachment ->
+            val bytes = attachment.bytes
+            attachment.filename == RunDiagnosticsStore.MASKED_ATTACHMENT_FILENAME &&
+                attachment.contentType.equals("image/jpeg", ignoreCase = true) &&
+                bytes != null &&
+                bytes.isNotEmpty() &&
+                bytes.size <= maxSnapshotBytes
+        }
+        hint.clearAttachments()
+        if (allowed != null) {
+            hint.addAttachment(allowed)
+        }
     }
 
     fun scrubEvent(event: SentryEvent, dynamicSecrets: Collection<String> = emptyList()): SentryEvent {

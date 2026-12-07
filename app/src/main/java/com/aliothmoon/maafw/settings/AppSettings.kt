@@ -170,6 +170,13 @@ data class AppSettings(
     @PrefKey(default = "false")
     val telemetryEnabled: String = "false",
 
+    /**
+     * 二级默认关闭开关 schema 保留键（默认值严格 `"false"`）；
+     * 运行期同步读写由 `TelemetryScreenshotPrefs`（`SharedPreferences("petit_telemetry_opts")`）承担。
+     */
+    @PrefKey(default = "false")
+    val telemetryAttachScreenshots: String = "false",
+
     /** 启动时自动检查更新；默认关闭，仅用户手动点击检查更新时联网 */
     @PrefKey(default = "false")
     val autoCheckUpdate: String = "false",

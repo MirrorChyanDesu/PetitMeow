@@ -1,6 +1,7 @@
 #include "petit/ort_fish_engine.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 
 #include "petit/illuminant.hpp"
@@ -41,6 +42,75 @@ double box_water_ratio(const FishDetection& det, const ImageView& water_mask) {
 }
 
 } // namespace
+
+InferenceEp parse_inference_ep(std::string_view text) {
+    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front()))) {
+        text.remove_prefix(1);
+    }
+    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back()))) {
+        text.remove_suffix(1);
+    }
+    std::string low;
+    low.reserve(text.size());
+    for (char ch : text) {
+        low.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+    }
+    if (low == "cpu") return InferenceEp::Cpu;
+    if (low == "ncnn") return InferenceEp::Ncnn;
+    return InferenceEp::Auto;
+}
+
+const char* inference_ep_to_string(InferenceEp ep) {
+    switch (ep) {
+    case InferenceEp::Cpu: return "cpu";
+    case InferenceEp::Ncnn: return "ncnn";
+    case InferenceEp::Auto:
+    default: return "auto";
+    }
+}
+
+std::int32_t inference_ep_to_maa_value(InferenceEp ep) {
+    // 严格对应 MaaDef.h MaaInferenceExecutionProviderEnum（Auto=0, CPU=1, NCNN=6）。
+    switch (ep) {
+    case InferenceEp::Cpu: return 1;
+    case InferenceEp::Ncnn: return 6;
+    case InferenceEp::Auto:
+    default: return 0;
+    }
+}
+
+void mask_hud_for_fish_detect(Image& bgr_frame, const CoordMapper& mapper) {
+    if (bgr_frame.empty() || bgr_frame.channels() < 3) {
+        return;
+    }
+    const int w = bgr_frame.width();
+    const int h = bgr_frame.height();
+    const double s = std::max(0.25, mapper.scale());
+    const Rect safe = mapper.safe_rect();
+    const int c = bgr_frame.channels();
+
+    auto zero_rect = [&](int x0, int y0, int x1_incl, int y1_incl) {
+        const int cx0 = std::clamp(x0, 0, w - 1);
+        const int cy0 = std::clamp(y0, 0, h - 1);
+        const int cx1 = std::clamp(x1_incl, -1, w - 1);
+        const int cy1 = std::clamp(y1_incl, -1, h - 1);
+        if (cx1 < cx0 || cy1 < cy0) return;
+        const int span_bytes = (cx1 - cx0 + 1) * c;
+        for (int y = cy0; y <= cy1; ++y) {
+            std::fill_n(bgr_frame.ptr(cx0, y), span_bytes, std::uint8_t{0});
+        }
+    };
+
+    // 1280x720 基准：左下摇杆 (x <= 390, y >= 405)，右下动作按钮簇 (x >= 960, y >= 520)。
+    // 宽屏/刘海屏下分别锚定安全区左下/右下并覆盖外侧安全边距。
+    const int bl_x1 = safe.x + static_cast<int>(std::lround(390.0 * s));
+    const int bl_y0 = safe.bottom() - static_cast<int>(std::lround((720.0 - 405.0) * s));
+    zero_rect(0, bl_y0, bl_x1, h - 1);
+
+    const int br_x0 = safe.right() - static_cast<int>(std::lround((1280.0 - 960.0) * s));
+    const int br_y0 = safe.bottom() - static_cast<int>(std::lround((720.0 - 520.0) * s));
+    zero_rect(br_x0, br_y0, w - 1, h - 1);
+}
 
 std::vector<FishDetection> parse_maa_nn_detect_detail(std::string_view detail_json,
                                                       double conf_threshold,
@@ -94,7 +164,8 @@ std::vector<FishDetection> parse_maa_nn_detect_detail(std::string_view detail_js
 std::string build_maa_nn_detect_param(const Rect& roi,
                                       std::string_view model_rel_path,
                                       double conf_threshold,
-                                      int expected_class) {
+                                      int expected_class,
+                                      InferenceEp ep) {
     JsonValue roi_arr = JsonValue::array();
     roi_arr.push_back(roi.x);
     roi_arr.push_back(roi.y);
@@ -118,6 +189,9 @@ std::string build_maa_nn_detect_param(const Rect& roi,
     root.set("expected", std::move(exp_arr));
     root.set("threshold", std::move(thr_arr));
     root.set("labels", std::move(labels_arr));
+    if (ep != InferenceEp::Auto) {
+        root.set("inference_ep", inference_ep_to_string(ep));
+    }
     return root.dump();
 }
 
@@ -200,14 +274,21 @@ std::vector<FishDetection> detect_fish_onnx_fused(const ImageView& frame,
         }
     }
 
-    Image wb_owned;
+    Image prep_owned;
     ImageView input_view = frame;
     if (opts.normalize_strong_sunset) {
         const IlluminantEstimate est = estimate_scene_illuminant(frame);
         if (est.is_strong_sunset) {
-            wb_owned = normalize_gray_world_bgr(frame, &est, /*max_gain=*/2.8);
-            input_view = wb_owned.view();
+            prep_owned = normalize_gray_world_bgr(frame, &est, /*max_gain=*/2.8);
+            input_view = prep_owned.view();
         }
+    }
+    if (opts.mask_hud) {
+        if (prep_owned.empty()) {
+            prep_owned = to_bgr24(frame);
+        }
+        mask_hud_for_fish_detect(prep_owned, mapper);
+        input_view = prep_owned.view();
     }
 
     const Rect roi = mapper.roi("fish_detect");

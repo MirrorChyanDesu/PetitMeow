@@ -1,16 +1,26 @@
 package com.aliothmoon.maafw.ui.tasks
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import com.aliothmoon.maafw.R
@@ -153,12 +163,26 @@ internal fun RunLogRow(
             AnnotatedString(body)
         }
     }
+    val isErrorRow = entry.kind == RunLogKind.Error || entry.kind == RunLogKind.AgentError
+    val errorBg = if (isErrorRow) {
+        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.22f)
+    } else {
+        androidx.compose.ui.graphics.Color.Transparent
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .then(
+                if (isErrorRow) {
+                    Modifier.background(errorBg, RoundedCornerShape(4.dp))
+                } else {
+                    Modifier
+                },
+            )
             .runLogLevelSemantics(prefixes, entry.kind, body)
             .then(if (entry.detail != null) Modifier.maaClickable(onClick = onToggle) else Modifier),
         horizontalArrangement = Arrangement.spacedBy(MaaDesignTokens.Spacing.sm),
+        verticalAlignment = Alignment.Top,
     ) {
         Text(
             text = time,
@@ -191,6 +215,14 @@ internal fun RunLogRow(
                     modifier = Modifier.padding(top = MaaDesignTokens.Spacing.xxs),
                 )
             }
+        }
+        if (entry.detail != null) {
+            Icon(
+                imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                contentDescription = stringResource(R.string.run_log_toggle_detail),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(14.dp),
+            )
         }
     }
 }

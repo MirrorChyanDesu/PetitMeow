@@ -12,6 +12,9 @@ object LogExportCollector {
 
     const val EXPORT_DIR_NAME = "export"
 
+    /** `<filesDir>/debug/runs/<run_id>/` 结构化运行诊断报告与 UID 涂黑截图目录 */
+    const val RUN_DIAGNOSTICS_DIR_NAME = "runs"
+
     /**
      * 会无限长的那几个目录只留近 7 天；其余（app.log、maa.log、触发日志）本身就有上限，全带
      *
@@ -26,7 +29,15 @@ object LogExportCollector {
      *
      * 加新目录时记得往这里补一条，否则一年后的导出包会有上千个文件
      */
-    private val ROLLING_MARKERS = listOf("/run/", "/focus/", "/manual/", "/logcat/", "/crash/", "/privileged_death/")
+    private val ROLLING_MARKERS = listOf(
+        "/run/",
+        "/debug/runs/",
+        "/focus/",
+        "/manual/",
+        "/logcat/",
+        "/crash/",
+        "/privileged_death/",
+    )
 
     /**
      * agent 以 PI 根为工作目录，日志写在它下面；外壳不知道这些文件会不会轮转，一律只收近 7 天
@@ -60,6 +71,7 @@ object LogExportCollector {
     private fun newestFirstAcrossDirs(files: List<File>): List<File> {
         val modified = files.associateWith { it.lastModified() }
         val newest = compareByDescending<File> { modified.getValue(it) }
+            .thenBy { it.extension.lowercase() in IMAGE_EXTENSIONS }
         return files.groupBy { it.parentFile }.values
             .flatMap { it.sortedWith(newest).withIndex() }
             .sortedWith(compareBy<IndexedValue<File>> { it.index }.thenBy(newest) { it.value })

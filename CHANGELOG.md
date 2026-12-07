@@ -8,14 +8,35 @@
 
 ## [待发布]
 
+### ✨ 新功能
+
+- (岛屿建图与自动砍树摇果 · M2) 扩展 MAA PI V2 资源包至 **28 项任务、6 大分组（新增 `mapping` 地图与采集）、6 套一键预设（新增 `AutoWoodcutting` 自动砍树摇果）、120 个选项、27 个 C++ 自定义动作与 9 份 Pipeline JSON（新增 `nav_map.json`）**：
+  - `PetitIslandMapInit`：最小缩放 `3×3`–`4×4` 蛇形拖扫、`H_rect` 梯形矫正拼接、岛屿指纹识别与安全射线步速自标定（Shizuku/Root 自动双指捏合，无障碍提示手动缩放）。
+  - `PetitIslandMapUpdate`：刚体配准重采样至上一版全景帧，摇空果树 `<=0.45` 格防退化，100% 保留 `user_overrides.json`。
+  - `PetitAutoWoodcutting`：读取 `IslandPanoramaCache` 与 `user_overrides.json`（支持白名单 `include_zones`「仅砍框选区域」与 `revision` 实时热重载），结合 `PoseEstimator2D`、连通分量 2-opt TSP + 加权 A* 与 `06:00` UTC+8 日切完成摇果/砍树与地面掉落物清扫。
+- (双模小地图与四角自校准 · M3) 新增应用内 Compose 交互地图编辑器（`IslandMapEditorScreen` + `TasksScreen` 紧凑 `LiveMinimapCard`：点按排除/恢复/强选、长按改类、拖拽白名单 `include_zones` 与黑名单 `exclude_zones`、新增节点、禁行刷、30 步撤销、重置误报、SAF `.zip` 导出/导入与原子 `revision++` 热重载）；新增 `Display #0` 虚拟屏 **FloatingX** 透明悬浮小地图（硬守卫 `(shizuku|root) && activeVirtualDisplayId > 0`，无障碍模式进程级自动收起，支持穿透运行 ↔ 快捷编辑）；校准模式新增单帧 **四角自动校准**（`AutoCornerCalibrator`）。
+- (任务界面与调试截图检视器) 任务页新增分类 `FilterChip` 栏、搜索框与可折叠分组（筛选态禁用拖拽重排）、详情徽章与地图编辑器快捷入口；新增 `@@PETIT:METRIC@@` 实时指标条（FPS `cur/P50/P95`、电池温度与热控档位、步数、目标数、匹配分）；新增本地 `debug/runs/<run_id>/report.json`（保留近 30 次，随诊断 ZIP 导出）与 `RunDiagnosticsSheet`（指标、错误与上下文提示、脱敏复制及双指缩放 UID 遮黑截图画廊）。
+- (双重 Opt-In 遥测隐私) 升级诊断上报为双重默认关闭（`telemetryEnabled` 与二次 `telemetryAttachScreenshots` 均默认 `false`，配有各自独立知情同意弹窗）：主开关仅在失败上报中附加本地脱敏 `run_metrics`（默认零截图）；仅当显式开启二次截图开关后，单次失败才会附加至多 1 张经 `UidMasker.maskBottomRightUid` 遮黑右下角 UID 的 JPEG（`<= 250 KiB`，`masked_error_snapshot.jpg`，`isSendDefaultPii=false`、`isAttachViewHierarchy=false`）。
+- (MCP 与 `--probe` 扩展) MCP 服务扩展至 **51 个工具 + 5 个只读资源**（`READ_ONLY` `14`：新增 `list_cached_islands`、`get_island_map_summary`；`CONFIG_WRITE` `14`：新增 `set_map_overrides`；`VIRTUAL_DISPLAY_CONTROL` `23`）；`libpetit_agent.so --probe` 扩展至 **7 项操作**（新增 `nav_detect`）。
+
+### 🚀 优化
+
+- (视觉热路径 · M1) `image_match.cpp` 升级为精确整数 SAT + 零漂移方差 + ARMv8-A NEON + `2×` 金字塔；`ThermalPolicy` 提升至 `WaitBite=18 FPS`（降频 `9`）/ `Reel=26 FPS`（降频 `13`）；`WaitBite` 引入 `<2,000 px` 守门员快筛（宿主机 `0.0039 ms/frame`）+ 周期性安全精检；`Reel` 引入 `±96×±64` 动态追踪窗；`fish_n_640.onnx` 新增 HUD 摇杆/按键预遮罩与 `InferenceEp`（`auto/cpu/ncnn`）。
+
+### 🐛 Bug 修复
+
+- (沙滩采集物识别 · M1) 修复 `detect_beach_collectibles` 漏检问题（`66a_coral_near` `0 -> 3`，128 张非沙滩负样本保持 `0 FP`）。
+
 ### 📚 文档
 
+- (v0.3 双语同步) 同步更新根目录 `README`、`CHANGELOG`、`BUILDING`、分类 `docs/{zh,en}/{user,dev}/`、`.github` 模板与 `ai/skills/petitmeow-setup/SKILL.md`，覆盖 M1–M3、28 任务 / 6 分组 / 6 预设 / 120 选项、MCP 51 工具、双模小地图、调试检视器与双重 opt-in 遥测说明。
 - (双语文档) 参考 `architect9331/MaaPetit` 的视觉排版与章节结构，全面重写并补齐中英双语根目录文档（`README`、`CHANGELOG`、`BUILDING`）及 `docs/` 专项手册。
 - (社区模板) 新增 `.github/ISSUE_TEMPLATE/`（Bug 反馈、功能建议、机型校准与模板补采、文档改进与 `config.yml`）与 `.github/PULL_REQUEST_TEMPLATE.md` 标准化中英双语预设模板。
 - (资产校正) 同步文档中过期的 `bubble_quote` / `dialogue_text` 锚点 ROI 坐标，并将鱼影模型路径统一更正为 `resource/model/detect/fishing/fish_n_640.onnx`。
 
 ### 🔧 CI 与工程
 
+- (离线视觉基准 · M1) 新增 `scripts/vision_benchmark.py`（`0 FP` 硬门禁）、`scripts/vision_benchmark.schema.json` 与 `scripts/test_vision_benchmark.py`，并纳入 CI Python 单元测试流水线。
 - (目录规整) 将 6 个内部 Gradle 辅助子模块收拢至 `modules/`（`settings.gradle.kts` 保持原模块坐标不变），将 MCP stdio 代理脚本移入 `scripts/mcp/`，并将 `docs/` 分类整理为 `zh/{user,dev}` 与 `en/{user,dev}`（附 `docs/README.md` 双语总导航）；`THIRD_PARTY_NOTICES.md` 三副本同步修正 `resource/model/detect/fishing/fish_n_640.onnx` 路径。
 - (历史整合) 整合为干净的单初始 GPG 签名提交（保留完整 `AGPL-3.0-only` 许可与上游署名），新增 `VERSION_CODE_OFFSET = 560` 防止 `versionCode` 与预览版号降级，并将 MCP 代理单测纳入 CI。
 - (仓库清理) 归档本地调试样本目录 `samples/`、构建输出 `dist/` 以及已废弃的上游 `MaaFwApp` 模板文件。

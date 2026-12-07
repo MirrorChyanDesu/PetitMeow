@@ -32,6 +32,14 @@ Inside the fullscreen landscape frozen canvas:
 - **Region calibration (`ROI`)**: Select an ROI slot and drag the four rectangle corners to fit the detection box.
 - **Crop & save template PNG**: Select a template-bound ROI and tap **Crop & Save as Template** to write `<piRoot>/overrides/images/<rel>`, immediately taking precedence over the built-in template.
 
+### 1.1 1-Frame 4-Corner Auto-Calibration (`AutoCornerCalibrator`)
+
+On a frozen overworld HUD screenshot, tap the **4-Corner Auto-Calibrate** button in the calibration toolbar to run offline landmark matching across four corner anchors (top-left phone icon `phone_button`, top-right HUD cluster `close_button`, right tool/food column `tool_wheel`, and bottom-left virtual joystick `joystick_center`) and estimate aspect-ratio / safe-inset offsets in a single pass:
+
+1. Capture a clean idle overworld frame (no blocking popups; standard HUD buttons visible) before triggering.
+2. When finished, a **preview confirmation dialog** displays detected landmark confidence and proposed offsets; overrides are written **only after you confirm** (canceling leaves existing calibration untouched).
+3. You can continue fine-tuning any individual point or ROI on the canvas before saving.
+
 ---
 
 ## 2. Coordinate Scaling Specification (`MatchHeight` 9-Grid Safe Area)

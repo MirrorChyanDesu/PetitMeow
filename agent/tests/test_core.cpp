@@ -311,8 +311,8 @@ PETIT_TEST(ThermalPolicyStatesAndCorruptGuard) {
     EXPECT_FALSE(tp.should_pause());
     EXPECT_NEAR(tp.target_fps(petit::ActivityPhase::Idle), 2.5, 1e-6);
     EXPECT_NEAR(tp.target_fps(petit::ActivityPhase::Dialogue), 2.5, 1e-6);
-    EXPECT_NEAR(tp.target_fps(petit::ActivityPhase::WaitBite), 9.0, 1e-6);
-    EXPECT_NEAR(tp.target_fps(petit::ActivityPhase::Reel), 18.0, 1e-6);
+    EXPECT_NEAR(tp.target_fps(petit::ActivityPhase::WaitBite), 18.0, 1e-6);
+    EXPECT_NEAR(tp.target_fps(petit::ActivityPhase::Reel), 26.0, 1e-6);
 
     // Throttle (>=44C, fps_scale=0.5)。
     write_text_file(tf, R"({"level":"throttle","temp_c":44.5,"fps_scale":0.5,"updated_ms":1733480000000})");
@@ -320,8 +320,8 @@ PETIT_TEST(ThermalPolicyStatesAndCorruptGuard) {
     EXPECT_TRUE(tp.is_throttled());
     EXPECT_FALSE(tp.should_pause());
     EXPECT_NEAR(tp.target_fps(petit::ActivityPhase::Idle), 1.25, 1e-6);
-    EXPECT_NEAR(tp.target_fps(petit::ActivityPhase::WaitBite), 4.5, 1e-6);
-    EXPECT_NEAR(tp.target_fps(petit::ActivityPhase::Reel), 9.0, 1e-6);
+    EXPECT_NEAR(tp.target_fps(petit::ActivityPhase::WaitBite), 9.0, 1e-6);
+    EXPECT_NEAR(tp.target_fps(petit::ActivityPhase::Reel), 13.0, 1e-6);
 
     // 半写入/损坏 JSON 保留上次有效 throttle 状态。
     write_text_file(tf, R"({"level":"pau)");

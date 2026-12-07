@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://petitmeow.local/schemas/vision_benchmark.schema.json",
+  "title": "PetitMeow Anonymous Mobile Vision Benchmark Report",
+  "description": "Strict anonymous benchmark output produced by scripts/vision_benchmark.py. Must never include raw image bytes, base64 payloads, absolute paths, player UIDs, nicknames, or island names.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "generated_at_utc",
+    "dataset_name",
+    "runner_mode",
+    "repeat",
+    "warmup",
+    "gate",
+    "summary",
+    "by_category",
+    "results"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "generated_at_utc": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "dataset_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "runner_mode": {
+      "type": "string",
+      "enum": ["host", "adb", "mock"]
+    },
+    "repeat": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "warmup": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "gate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["passed", "max_fp", "min_recall", "max_p95_ms", "failures"],
+      "properties": {
+        "passed": { "type": "boolean" },
+        "max_fp": { "type": "integer", "minimum": 0 },
+        "min_recall": { "type": ["number", "null"], "minimum": 0.0, "maximum": 1.0 },
+        "max_p95_ms": { "type": ["number", "null"], "minimum": 0.0 },
+        "failures": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 256 }
+        }
+      }
+    },
+    "summary": {
+      "$ref": "#/$defs/metrics_block"
+    },
+    "by_category": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/metrics_block"
+      }
+    },
+    "results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "category",
+          "op",
+          "expected_positive",
+          "predicted_positive",
+          "predicted_count",
+          "outcome",
+          "latency_ms",
+          "ok"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,96}$"
+          },
+          "category": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "op": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "expected_positive": { "type": "boolean" },
+          "predicted_positive": { "type": "boolean" },
+          "predicted_count": { "type": "integer", "minimum": 0 },
+          "outcome": {
+            "type": "string",
+            "enum": ["tp", "fn", "fp", "tn", "error"]
+          },
+          "latency_ms": { "type": "number", "minimum": 0.0 },
+          "ok": { "type": "boolean" },
+          "center_match": { "type": ["boolean", "null"] },
+          "error_code": { "type": ["string", "null"], "maxLength": 64 }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "latency_stats": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["count", "min_ms", "mean_ms", "p50_ms", "p95_ms", "max_ms"],
+      "properties": {
+        "count": { "type": "integer", "minimum": 0 },
+        "min_ms": { "type": "number", "minimum": 0.0 },
+        "mean_ms": { "type": "number", "minimum": 0.0 },
+        "p50_ms": { "type": "number", "minimum": 0.0 },
+        "p95_ms": { "type": "number", "minimum": 0.0 },
+        "max_ms": { "type": "number", "minimum": 0.0 }
+      }
+    },
+    "metrics_block": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total_samples",
+        "positives",
+        "negatives",
+        "tp",
+        "fn",
+        "fp",
+        "tn",
+        "errors",
+        "recall",
+        "precision",
+        "fpr",
+        "latency_ms"
+      ],
+      "properties": {
+        "total_samples": { "type": "integer", "minimum": 0 },
+        "positives": { "type": "integer", "minimum": 0 },
+        "negatives": { "type": "integer", "minimum": 0 },
+        "tp": { "type": "integer", "minimum": 0 },
+        "fn": { "type": "integer", "minimum": 0 },
+        "fp": { "type": "integer", "minimum": 0 },
+        "tn": { "type": "integer", "minimum": 0 },
+        "errors": { "type": "integer", "minimum": 0 },
+        "recall": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "precision": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "fpr": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "latency_ms": { "$ref": "#/$defs/latency_stats" }
+      }
+    }
+  }
+}

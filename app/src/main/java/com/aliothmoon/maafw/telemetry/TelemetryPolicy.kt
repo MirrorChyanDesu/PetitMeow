@@ -15,6 +15,9 @@ import io.sentry.android.core.SentryAndroid
 import io.sentry.logger.SentryLogParameters
 import io.sentry.protocol.User
 import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** 已通过默认关闭开关与 DSN 合法性门禁的活跃遥测配置 */
 internal data class ActiveTelemetry(
@@ -24,12 +27,68 @@ internal data class ActiveTelemetry(
     val appName: String,
     val appVersion: String,
     val environment: String,
+    /** 二级默认关闭开关：仅在主遥测与截图附带开关同时由用户显式同意开启时为 true */
+    val attachMaskedScreenshot: Boolean = false,
 ) {
-    /** 本项目强制零截图、零附件策略，不受 PI `failure_attachments_sample_rate` 影响 */
-    val failureAttachmentsEnabled: Boolean = false
+    /** 默认 false（不受 PI `failure_attachments_sample_rate` 影响）；仅随用户二级显式开关开启 */
+    val failureAttachmentsEnabled: Boolean get() = attachMaskedScreenshot
     val sendDefaultPii: Boolean = false
+    /** Sentry SDK 自动截屏未涂黑右下角 UID，永远禁用 */
     val attachScreenshot: Boolean = false
     val attachViewHierarchy: Boolean = false
+}
+
+/**
+ * 二级遥测开关（附带最多 1 张右下角 UID 已涂黑的 JPEG 出错截图，<= 250 KiB）本地偏好。
+ * 与 [com.aliothmoon.maafw.service.ThermalPreferences] 同风格，严格默认 `false`。
+ */
+object TelemetryScreenshotPrefs {
+    private const val PREF_NAME = "petit_telemetry_opts"
+    private const val KEY_ATTACH_SCREENSHOTS = "telemetry_attach_screenshots"
+
+    private val lock = Any()
+    private val _enabled = MutableStateFlow(false)
+
+    @Volatile
+    private var initialized = false
+
+    fun flow(context: Context): StateFlow<Boolean> {
+        ensureLoaded(context)
+        return _enabled.asStateFlow()
+    }
+
+    fun isEnabled(context: Context): Boolean {
+        ensureLoaded(context)
+        return _enabled.value
+    }
+
+    fun setEnabled(context: Context, enabled: Boolean) {
+        synchronized(lock) {
+            initialized = true
+            _enabled.value = enabled
+            runCatching {
+                context.applicationContext
+                    .getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_ATTACH_SCREENSHOTS, enabled)
+                    .apply()
+            }
+        }
+    }
+
+    private fun ensureLoaded(context: Context) {
+        if (initialized) return
+        synchronized(lock) {
+            if (initialized) return
+            val stored = runCatching {
+                context.applicationContext
+                    .getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                    .getBoolean(KEY_ATTACH_SCREENSHOTS, false)
+            }.getOrDefault(false)
+            _enabled.value = stored
+            initialized = true
+        }
+    }
 }
 
 /** 遥测准入与 DSN 校验规则（纯 Kotlin，便于 JVM 单测） */
@@ -58,6 +117,7 @@ internal object TelemetryPolicy {
         enabled: Boolean,
         channel: UpdateChannel,
         buildProjectVersion: String,
+        attachScreenshots: Boolean = false,
     ): ActiveTelemetry? {
         if (!settingsLoaded || !enabled) return null
         val definition = (project as? ProjectState.Ready)?.definition ?: return null
@@ -77,6 +137,7 @@ internal object TelemetryPolicy {
             appName = definition.name,
             appVersion = telemetryAppVersion(definition.version, buildProjectVersion),
             environment = telemetry.environment?.takeIf(String::isNotBlank) ?: channel.name.lowercase(),
+            attachMaskedScreenshot = enabled && attachScreenshots,
         )
     }
 
@@ -103,6 +164,7 @@ internal interface TelemetryRuntime {
     fun setTag(key: String, value: String)
     fun addBreadcrumb(breadcrumb: Breadcrumb)
     fun captureEvent(event: SentryEvent): String
+    fun captureEventWithMaskedSnapshot(event: SentryEvent, jpegBytes: ByteArray?): String = captureEvent(event)
     fun captureLog(level: SentryLogLevel, attributes: Map<String, Any>, body: String)
 }
 
@@ -111,6 +173,9 @@ internal class SentryTelemetryRuntime(
 ) : TelemetryRuntime {
 
     private val hardware by lazy { TelemetryHardware.collect(context) }
+
+    @Volatile
+    private var allowMaskedSnapshot: Boolean = false
 
     override fun init(
         telemetry: ActiveTelemetry,
@@ -148,7 +213,11 @@ internal class SentryTelemetryRuntime(
             }
 
             options.beforeSend = SentryOptions.BeforeSendCallback { event, hint ->
-                TelemetryScrubber.stripAttachments(hint)
+                if (telemetry.attachMaskedScreenshot) {
+                    TelemetryScrubber.sanitizeAttachments(hint, allowMaskedSnapshot = true)
+                } else {
+                    TelemetryScrubber.stripAttachments(hint)
+                }
                 TelemetryScrubber.scrubEvent(event, secretsProvider())
             }
             options.beforeBreadcrumb = SentryOptions.BeforeBreadcrumbCallback { breadcrumb, _ ->
@@ -168,11 +237,14 @@ internal class SentryTelemetryRuntime(
         Sentry.setTag("app.version", telemetry.appVersion)
         Sentry.setTag("client.version", appVersion)
         Sentry.setTag("client.build_type", buildType)
-        Sentry.setTag("telemetry.zero_screenshot", "true")
+        allowMaskedSnapshot = telemetry.attachMaskedScreenshot
+        Sentry.setTag("telemetry.zero_screenshot", if (telemetry.attachMaskedScreenshot) "false" else "true")
+        Sentry.setTag("telemetry.masked_screenshot_opt_in", telemetry.attachMaskedScreenshot.toString())
         Sentry.configureScope { it.setContexts("hardware", hardware) }
     }
 
     override fun endSessionAndClose() {
+        allowMaskedSnapshot = false
         Sentry.endSession()
         Sentry.close()
     }
@@ -190,6 +262,23 @@ internal class SentryTelemetryRuntime(
 
     override fun captureEvent(event: SentryEvent): String =
         Sentry.captureEvent(event).toString()
+
+    override fun captureEventWithMaskedSnapshot(event: SentryEvent, jpegBytes: ByteArray?): String {
+        if (!allowMaskedSnapshot ||
+            jpegBytes == null ||
+            jpegBytes.isEmpty() ||
+            jpegBytes.size > RunDiagnosticsStore.MAX_SCREENSHOT_BYTES
+        ) {
+            return captureEvent(event)
+        }
+        val snapshot = io.sentry.Attachment(
+            jpegBytes,
+            RunDiagnosticsStore.MASKED_ATTACHMENT_FILENAME,
+            "image/jpeg",
+        )
+        val hint = io.sentry.Hint().apply { addAttachment(snapshot) }
+        return Sentry.captureEvent(event, hint).toString()
+    }
 
     override fun captureLog(level: SentryLogLevel, attributes: Map<String, Any>, body: String) {
         // 不传 args：防止日志正文中的 % 被解析为格式串

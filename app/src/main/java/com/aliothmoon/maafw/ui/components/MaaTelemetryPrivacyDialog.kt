@@ -44,22 +44,24 @@ fun MaaTelemetryPrivacyDialog(
     telemetryEnabled: Boolean,
     onAgree: () -> Unit,
     onDismiss: () -> Unit,
+    screenshotConsentMode: Boolean = false,
+    attachScreenshotsEnabled: Boolean = false,
 ) {
     val listState = rememberLazyListState()
     val colorScheme = MaterialTheme.colorScheme
     val isDark = colorScheme.surface.luminance() < 0.5f
 
-    val title = if (consentMode) {
-        stringResource(R.string.telemetry_dialog_consent_title)
-    } else {
-        stringResource(R.string.telemetry_dialog_info_title)
+    val title = when {
+        screenshotConsentMode -> stringResource(R.string.telemetry_dialog_screenshot_consent_title)
+        consentMode -> stringResource(R.string.telemetry_dialog_consent_title)
+        else -> stringResource(R.string.telemetry_dialog_info_title)
     }
-    val confirmText = if (consentMode) {
-        stringResource(R.string.telemetry_dialog_agree)
-    } else {
-        stringResource(R.string.announcement_got_it)
+    val confirmText = when {
+        screenshotConsentMode -> stringResource(R.string.telemetry_dialog_screenshot_agree)
+        consentMode -> stringResource(R.string.telemetry_dialog_agree)
+        else -> stringResource(R.string.announcement_got_it)
     }
-    val dismissText = if (consentMode) {
+    val dismissText = if (consentMode || screenshotConsentMode) {
         stringResource(R.string.telemetry_dialog_decline)
     } else {
         null
@@ -75,15 +77,20 @@ fun MaaTelemetryPrivacyDialog(
         telemetryEnabled -> colorScheme.primary
         else -> colorScheme.secondary
     }
+    val screenshotStatusText = if (telemetryEnabled && attachScreenshotsEnabled) {
+        stringResource(R.string.telemetry_dialog_status_screenshots_on)
+    } else {
+        stringResource(R.string.telemetry_dialog_status_screenshots_off)
+    }
 
     MaaFloatingNoticeDialog(
         title = title,
-        icon = MaaIcons.Telemetry,
+        icon = if (screenshotConsentMode) MaaIcons.DebugImage else MaaIcons.Telemetry,
         tabs = emptyList(),
         selectedTabIndex = 0,
         onSelectTab = {},
         confirmText = confirmText,
-        onConfirm = if (consentMode) onAgree else onDismiss,
+        onConfirm = if (consentMode || screenshotConsentMode) onAgree else onDismiss,
         onDismissRequest = onDismiss,
         dismissText = dismissText,
         onDismissAction = onDismiss,
@@ -100,14 +107,20 @@ fun MaaTelemetryPrivacyDialog(
             item(key = "subtitle") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = stringResource(R.string.telemetry_dialog_subtitle),
+                        text = stringResource(
+                            if (screenshotConsentMode) {
+                                R.string.telemetry_dialog_screenshot_subtitle
+                            } else {
+                                R.string.telemetry_dialog_subtitle
+                            },
+                        ),
                         style = MaterialTheme.typography.bodySmall.copy(
                             fontSize = 13.sp,
                             lineHeight = 19.sp,
                         ),
                         color = colorScheme.onSurfaceVariant,
                     )
-                    if (!consentMode) {
+                    if (!consentMode && !screenshotConsentMode) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = colorScheme.surfaceContainerHighest,
@@ -124,7 +137,7 @@ fun MaaTelemetryPrivacyDialog(
                                         .background(statusAccent),
                                 )
                                 Text(
-                                    text = statusText,
+                                    text = "$statusText · $screenshotStatusText",
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Medium,
@@ -137,31 +150,76 @@ fun MaaTelemetryPrivacyDialog(
                 }
             }
 
-            item(key = "collect") {
-                TelemetryPolicyCard(
-                    title = stringResource(R.string.telemetry_dialog_section_collect_title),
-                    body = stringResource(R.string.telemetry_dialog_section_collect_body),
-                    accentColor = colorScheme.primary,
-                    isDark = isDark,
-                )
-            }
+            if (screenshotConsentMode) {
+                item(key = "screenshot_opt_in") {
+                    TelemetryPolicyCard(
+                        title = stringResource(R.string.telemetry_dialog_section_screenshot_title),
+                        body = stringResource(R.string.telemetry_dialog_section_screenshot_body),
+                        accentColor = colorScheme.primary,
+                        isDark = isDark,
+                    )
+                }
+                item(key = "screenshot_never") {
+                    TelemetryPolicyCard(
+                        title = stringResource(R.string.telemetry_dialog_section_never_title),
+                        body = stringResource(R.string.telemetry_dialog_screenshot_never_body),
+                        accentColor = colorScheme.error,
+                        isDark = isDark,
+                    )
+                }
+                item(key = "screenshot_control") {
+                    TelemetryPolicyCard(
+                        title = stringResource(R.string.telemetry_dialog_section_control_title),
+                        body = stringResource(R.string.telemetry_dialog_section_control_body),
+                        accentColor = colorScheme.tertiary,
+                        isDark = isDark,
+                    )
+                }
+            } else {
+                item(key = "collect") {
+                    TelemetryPolicyCard(
+                        title = stringResource(R.string.telemetry_dialog_section_collect_title),
+                        body = stringResource(R.string.telemetry_dialog_section_collect_body),
+                        accentColor = colorScheme.primary,
+                        isDark = isDark,
+                    )
+                }
 
-            item(key = "never") {
-                TelemetryPolicyCard(
-                    title = stringResource(R.string.telemetry_dialog_section_never_title),
-                    body = stringResource(R.string.telemetry_dialog_section_never_body),
-                    accentColor = colorScheme.error,
-                    isDark = isDark,
-                )
-            }
+                item(key = "metrics") {
+                    TelemetryPolicyCard(
+                        title = stringResource(R.string.telemetry_dialog_section_metrics_title),
+                        body = stringResource(R.string.telemetry_dialog_section_metrics_body),
+                        accentColor = colorScheme.primary,
+                        isDark = isDark,
+                    )
+                }
 
-            item(key = "control") {
-                TelemetryPolicyCard(
-                    title = stringResource(R.string.telemetry_dialog_section_control_title),
-                    body = stringResource(R.string.telemetry_dialog_section_control_body),
-                    accentColor = colorScheme.tertiary,
-                    isDark = isDark,
-                )
+                item(key = "screenshot_secondary") {
+                    TelemetryPolicyCard(
+                        title = stringResource(R.string.telemetry_dialog_section_screenshot_title),
+                        body = stringResource(R.string.telemetry_dialog_section_screenshot_body),
+                        accentColor = colorScheme.secondary,
+                        isDark = isDark,
+                    )
+                }
+
+                item(key = "never") {
+                    TelemetryPolicyCard(
+                        title = stringResource(R.string.telemetry_dialog_section_never_title),
+                        body = stringResource(R.string.telemetry_dialog_section_never_body),
+                        accentColor = colorScheme.error,
+                        isDark = isDark,
+                    )
+                }
+
+                item(key = "control") {
+                    TelemetryPolicyCard(
+                        title = stringResource(R.string.telemetry_dialog_section_control_title),
+                        body = stringResource(R.string.telemetry_dialog_section_control_body),
+                        accentColor = colorScheme.tertiary,
+                        isDark = isDark,
+                    )
+                }
             }
         }
     }

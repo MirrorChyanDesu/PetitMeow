@@ -1,9 +1,12 @@
 package com.aliothmoon.maafw.ui.tasks
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,14 +21,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -38,6 +45,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.aliothmoon.maafw.R
 import com.aliothmoon.maafw.domain.OptionValue
@@ -45,6 +54,7 @@ import com.aliothmoon.maafw.domain.ResolvedConfiguredTask
 import com.aliothmoon.maafw.domain.TaskCatalogGroup
 import com.aliothmoon.maafw.domain.TaskCatalogItem
 import com.aliothmoon.maafw.i18n.asString
+import com.aliothmoon.maafw.runner.RunLogTaskStatus
 import com.aliothmoon.maafw.theme.MaaDesignTokens
 import com.aliothmoon.maafw.theme.MaaIcons
 import com.aliothmoon.maafw.theme.MaaTheme
@@ -349,6 +359,12 @@ fun TaskOptionSheet(
     onRunFromHere: () -> Unit,
     /** 前台模式灰显但仍可点，对齐启停条：点了由 SessionViewModel 拦下并给提示 */
     foregroundBlocked: Boolean = false,
+    groupLabel: String? = null,
+    groupTone: MaaTone? = null,
+    executionModeBadge: TaskExecutionModeBadge? = null,
+    lastRunInfo: TaskLastRunInfo? = null,
+    onInspectDiagnostics: (() -> Unit)? = null,
+    onOpenMapEditor: (() -> Unit)? = null,
 ) {
     MaaModalSheet(onDismiss = onDismiss) { sheetModifier ->
         Column(modifier = sheetModifier) {
@@ -357,6 +373,12 @@ fun TaskOptionSheet(
                 locked = locked,
                 onSetOption = onSetOption,
                 onClose = onDismiss,
+                groupLabel = groupLabel,
+                groupTone = groupTone,
+                executionModeBadge = executionModeBadge,
+                lastRunInfo = lastRunInfo,
+                onInspectDiagnostics = onInspectDiagnostics,
+                onOpenMapEditor = onOpenMapEditor,
                 modifier = Modifier.weight(1f),
             )
             HorizontalDivider(
@@ -393,6 +415,7 @@ fun TaskOptionSheet(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TaskOptionContent(
     task: ResolvedConfiguredTask,
@@ -400,10 +423,19 @@ internal fun TaskOptionContent(
     onSetOption: (String, OptionValue) -> Unit,
     modifier: Modifier = Modifier,
     onClose: (() -> Unit)? = null,
+    groupLabel: String? = null,
+    groupTone: MaaTone? = null,
+    executionModeBadge: TaskExecutionModeBadge? = null,
+    lastRunInfo: TaskLastRunInfo? = null,
+    onInspectDiagnostics: (() -> Unit)? = null,
+    onOpenMapEditor: (() -> Unit)? = null,
 ) {
     val scrollState = rememberScrollState()
     // MaaModalSheet 外层有 Spacing.lg 水平边距：外扩后再把内容 pad 回来，滚动条落在右侧留白槽里不压卡片描边
     val horizontalBleed = if (onClose != null) MaaDesignTokens.Spacing.lg else 0.dp
+    val showHeaderBadges = groupLabel != null || executionModeBadge != null || lastRunInfo != null || task.hasOptions
+    val supportsMapEditor = task.taskName in MAP_EDITOR_TASK_NAMES && onOpenMapEditor != null
+
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(MaaDesignTokens.Spacing.sm),
@@ -412,6 +444,68 @@ internal fun TaskOptionContent(
             MaaSheetHeader(title = task.label, onClose = onClose)
         } else {
             Text(text = task.label, style = MaterialTheme.typography.titleMedium)
+        }
+        if (showHeaderBadges) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                groupLabel?.takeIf(String::isNotBlank)?.let { label ->
+                    val tone = groupTone ?: MaaTheme.palette.info
+                    TaskInlineBadge(
+                        label = label,
+                        contentColor = tone.content,
+                        containerColor = tone.container,
+                        showDot = true,
+                    )
+                }
+                executionModeBadge?.let { mode ->
+                    val palette = MaaTheme.palette
+                    val (modeText, tone) = when (mode) {
+                        TaskExecutionModeBadge.VIRTUAL_DISPLAY ->
+                            stringResource(R.string.tasks_mode_badge_vd) to palette.success
+                        TaskExecutionModeBadge.FOREGROUND ->
+                            stringResource(R.string.tasks_mode_badge_foreground) to palette.info
+                        TaskExecutionModeBadge.ACCESSIBILITY_FALLBACK ->
+                            stringResource(R.string.tasks_mode_badge_a11y_fallback) to palette.warning
+                    }
+                    TaskInlineBadge(
+                        label = modeText,
+                        contentColor = tone.content,
+                        containerColor = tone.container,
+                    )
+                }
+                lastRunInfo?.let { info ->
+                    val (statusText, fg, bg) = taskStatusBadgeStyle(info.status)
+                    val prefix = stringResource(R.string.tasks_detail_last_run)
+                    val combined = if (info.durationMs != null && info.status != RunLogTaskStatus.Running) {
+                        "$prefix: $statusText · ${formatExactDurationMs(info.durationMs)}"
+                    } else {
+                        "$prefix: $statusText"
+                    }
+                    TaskInlineBadge(
+                        label = combined,
+                        contentColor = fg,
+                        containerColor = bg,
+                        monospace = info.durationMs != null,
+                        onClick = if (info.status == RunLogTaskStatus.Failed) onInspectDiagnostics else null,
+                    )
+                }
+                if (task.hasOptions) {
+                    TaskInlineBadge(
+                        label = stringResource(R.string.tasks_detail_options_count, task.options.size),
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    )
+                }
+                Text(
+                    text = task.taskName,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                )
+            }
         }
         Column(
             modifier = Modifier
@@ -424,6 +518,92 @@ internal fun TaskOptionContent(
                 .padding(bottom = MaaDesignTokens.Spacing.md),
             verticalArrangement = Arrangement.spacedBy(MaaDesignTokens.Spacing.sm),
         ) {
+            if (lastRunInfo?.status == RunLogTaskStatus.Failed && onInspectDiagnostics != null) {
+                Surface(
+                    shape = RoundedCornerShape(MaaTheme.style.radii.card),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                    border = BorderStroke(
+                        MaaDesignTokens.Separator.thickness,
+                        MaterialTheme.colorScheme.error.copy(alpha = 0.4f),
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = MaaDesignTokens.Spacing.md, vertical = MaaDesignTokens.Spacing.sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(MaaDesignTokens.Spacing.sm),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.BugReport,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(MaaDesignTokens.IconSize.md),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = lastRunInfo.errorCode ?: stringResource(R.string.tasks_status_failed),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                            lastRunInfo.errorMessage?.takeIf(String::isNotBlank)?.let { msg ->
+                                Text(
+                                    text = msg,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f),
+                                )
+                            }
+                        }
+                        FilledTonalButton(onClick = onInspectDiagnostics) {
+                            Text(stringResource(R.string.tasks_detail_view_diagnostics))
+                        }
+                    }
+                }
+            }
+            if (supportsMapEditor) {
+                Surface(
+                    shape = RoundedCornerShape(MaaTheme.style.radii.card),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    border = BorderStroke(
+                        MaaDesignTokens.Separator.thickness,
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = MaaDesignTokens.Spacing.md, vertical = MaaDesignTokens.Spacing.sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(MaaDesignTokens.Spacing.sm),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Map,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(MaaDesignTokens.IconSize.md),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.tasks_detail_open_map_editor),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = stringResource(R.string.tasks_detail_open_map_editor_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        FilledTonalButton(onClick = { onOpenMapEditor() }) {
+                            Text(stringResource(R.string.tasks_detail_open_map_editor))
+                        }
+                    }
+                }
+            }
             task.description?.takeIf { it.isNotBlank() }?.let { description ->
                 MaaCard(
                     title = stringResource(R.string.tasks_description_title),

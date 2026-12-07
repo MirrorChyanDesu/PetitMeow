@@ -524,52 +524,242 @@ std::vector<BeachCollectible> detect_beach_collectibles(const ImageView& frame_b
                                                         const ImageView& ocean_mask_small) {
     std::vector<BeachCollectible> out;
     if (frame_bgr.empty() || frame_bgr.channels() < 3) return out;
+    if (is_map_overlay_frame(frame_bgr)) return out;
+
     const Image small = downsample_work(frame_bgr);
     const Image hsv = bgr_to_hsv(small.view());
-    const Image valid = build_hud_valid_mask_small(kWorkW, kWorkH, false);
+    const Image gray = to_gray8(small.view());
+    Image valid = build_hud_valid_mask_small(kWorkW, kWorkH, false);
 
-    Image sand_mask(kWorkW, kWorkH, 1, 0);
-    std::vector<float> lf(kWorkW * kWorkH, 0.0f);
-    std::vector<float> af(kWorkW * kWorkH, 0.0f);
-    std::vector<float> bf(kWorkW * kWorkH, 0.0f);
+    // 补充遮蔽手机端冲刺钮 (920,545,84x84)、主动作钮上半弧 (1044,454) 与右侧食物/工具竖列 (x>=1100,y>=200)。
+    const int sprint_x = kWorkW * 912 / 1280;
+    const int sprint_y = kWorkH * 536 / 720;
+    const int cast_x = kWorkW * 1040 / 1280;
+    const int cast_y = kWorkH * 448 / 720;
+    const int rcol_x = kWorkW * 1100 / 1280;
+    const int rcol_y = kWorkH * 200 / 720;
+    for (int y = 0; y < kWorkH; ++y) {
+        std::uint8_t* vr = valid.row(y);
+        for (int x = 0; x < kWorkW; ++x) {
+            if ((x >= sprint_x && y >= sprint_y) ||
+                (x >= cast_x && y >= cast_y) ||
+                (x >= rcol_x && y >= rcol_y)) {
+                vr[x] = 0;
+            }
+        }
+    }
+
+    // 1. 拒绝底部奶白对话气泡 (360..920, 535..680)，防止对话框场景误报。
+    {
+        int bub_tot = 0, bub_cream = 0;
+        for (int y = kWorkH * 535 / 720; y < kWorkH * 680 / 720; ++y) {
+            const std::uint8_t* br = small.row(y);
+            for (int x = kWorkW * 360 / 1280; x < kWorkW * 920 / 1280; ++x) {
+                ++bub_tot;
+                const int b = br[x * 3 + 0], g = br[x * 3 + 1], r = br[x * 3 + 2];
+                if (r >= 215 && g >= 205 && b >= 175 && r >= b) ++bub_cream;
+            }
+        }
+        if (bub_tot > 0 && static_cast<double>(bub_cream) / bub_tot >= 0.48) {
+            return out;
+        }
+    }
+
+    // 1b. 地图底栏快速兜底（兼容 55_map_npc 等弹出 NPC 侧栏导致局部方差微升的场景）。
+    {
+        int bar_tot = 0, bar_hit = 0;
+        const int by0 = kWorkH * 91 / 100;
+        const int by1 = std::max(by0 + 1, kWorkH * 98 / 100);
+        const int bx0 = kWorkW * 8 / 100;
+        const int bx1 = std::max(bx0 + 1, kWorkW * 85 / 100);
+        for (int y = by0; y < by1; ++y) {
+            const std::uint8_t* br = small.row(y);
+            for (int x = bx0; x < bx1; ++x) {
+                ++bar_tot;
+                const int b = br[x * 3 + 0], g = br[x * 3 + 1], r = br[x * 3 + 2];
+                if (std::abs(b - 59) <= 10 && std::abs(g - 64) <= 10 && std::abs(r - 65) <= 10 && r >= b) {
+                    ++bar_hit;
+                }
+            }
+        }
+        if (bar_tot > 0 && static_cast<double>(bar_hit) / bar_tot >= 0.72) {
+            return out;
+        }
+    }
+
+    const bool has_om = !ocean_mask_small.empty() && ocean_mask_small.channels() == 1 &&
+                        ocean_mask_small.width() == kWorkW && ocean_mask_small.height() == kWorkH;
+    const int valid_total = std::max(1, count_nonzero(valid.view()));
+    const int ocean_px = has_om ? count_nonzero(ocean_mask_small) : 0;
+    const bool has_ocean = (ocean_px >= area_from_720(2880));
+
+    // 2. 拒绝手机菜单/商店/百科等高亮度奶白平涂 UI 面板（海边打开手机菜单时右侧仍可见海面，故不以 ocean_ratio 豁免）。
+    {
+        int pa_tot = 0, pa_flat = 0;
+        for (int y = kWorkH * 140 / 720; y < kWorkH * 590 / 720; ++y) {
+            const std::uint8_t* br = small.row(y);
+            for (int x = kWorkW * 90 / 1280; x < kWorkW * 595 / 1280; ++x) {
+                ++pa_tot;
+                const int b = br[x * 3 + 0], g = br[x * 3 + 1], r = br[x * 3 + 2];
+                if (r >= 220 && g >= 210 && b >= 170) ++pa_flat;
+            }
+        }
+        int dk_tot = 0, dk_cream = 0;
+        for (int y = kWorkH * 565 / 720; y < kWorkH * 705 / 720; ++y) {
+            const std::uint8_t* br = small.row(y);
+            for (int x = kWorkW * 100 / 1280; x < kWorkW * 570 / 1280; ++x) {
+                ++dk_tot;
+                const int b = br[x * 3 + 0], g = br[x * 3 + 1], r = br[x * 3 + 2];
+                if (r >= 205 && g >= 195 && b >= 160) ++dk_cream;
+            }
+        }
+        if (pa_tot > 0 && dk_tot > 0 &&
+            (static_cast<double>(pa_flat) / pa_tot) >= 0.30 &&
+            (static_cast<double>(dk_cream) / dk_tot) >= 0.25) {
+            return out;
+        }
+    }
+
+    // 3. 320x180 局部拉普拉斯平滑度，用于剔除草地/建筑/UI 文字纹理，不腐蚀外环 raw_sand。
+    std::vector<float> lap(static_cast<std::size_t>(kWorkW * kWorkH), 0.0f);
+    for (int y = 0; y < kWorkH; ++y) {
+        const std::uint8_t* rm = gray.row(std::max(0, y - 1));
+        const std::uint8_t* rc = gray.row(y);
+        const std::uint8_t* rp = gray.row(std::min(kWorkH - 1, y + 1));
+        for (int x = 0; x < kWorkW; ++x) {
+            const int xm = std::max(0, x - 1);
+            const int xp = std::min(kWorkW - 1, x + 1);
+            const int v = 4 * static_cast<int>(rc[x]) - rm[x] - rp[x] - rc[xm] - rc[xp];
+            lap[static_cast<std::size_t>(y * kWorkW + x)] = static_cast<float>(std::abs(v));
+        }
+    }
+    auto is_smooth_3x3 = [&](int x, int y) -> bool {
+        float sum = 0.0f;
+        for (int dy = -1; dy <= 1; ++dy) {
+            const int yy = std::clamp(y + dy, 0, kWorkH - 1);
+            for (int dx = -1; dx <= 1; ++dx) {
+                const int xx = std::clamp(x + dx, 0, kWorkW - 1);
+                sum += lap[static_cast<std::size_t>(yy * kWorkW + xx)];
+            }
+        }
+        return (sum / 9.0f) <= 7.0f;
+    };
+
+    Image raw_warm(kWorkW, kWorkH, 1, 0);
+    Image raw_cool(kWorkW, kWorkH, 1, 0);
+    Image sm_warm(kWorkW, kWorkH, 1, 0);
+    Image sm_cool(kWorkW, kWorkH, 1, 0);
+    std::vector<float> lf(static_cast<std::size_t>(kWorkW * kWorkH), 0.0f);
+    std::vector<float> af(static_cast<std::size_t>(kWorkW * kWorkH), 0.0f);
+    std::vector<float> bf(static_cast<std::size_t>(kWorkW * kWorkH), 0.0f);
+    int blue_ctx_cnt = 0;
+
     for (int y = 0; y < kWorkH; ++y) {
         const std::uint8_t* vr = valid.row(y);
         const std::uint8_t* br = small.row(y);
         const std::uint8_t* hr = hsv.row(y);
-        const std::uint8_t* om = (!ocean_mask_small.empty() && ocean_mask_small.width() == kWorkW)
-                                     ? ocean_mask_small.row(y)
-                                     : nullptr;
+        const std::uint8_t* om = has_om ? ocean_mask_small.row(y) : nullptr;
         for (int x = 0; x < kWorkW; ++x) {
-            double l = 0, a = 0, lb = 0;
-            bgr_to_lab_pixel(br[x * 3 + 0], br[x * 3 + 1], br[x * 3 + 2], l, a, lb);
+            const std::uint8_t bv = br[x * 3 + 0];
+            const std::uint8_t gv = br[x * 3 + 1];
+            const std::uint8_t rv = br[x * 3 + 2];
+            double l = 0.0, a = 0.0, lb = 0.0;
+            bgr_to_lab_pixel(bv, gv, rv, l, a, lb);
             const auto idx = static_cast<std::size_t>(y * kWorkW + x);
             lf[idx] = static_cast<float>(l);
             af[idx] = static_cast<float>(a);
             bf[idx] = static_cast<float>(lb);
-            if (vr[x] == 0 || (om && om[x] != 0)) continue;
+
+            if (vr[x] == 0) continue;
             const int h = hr[x * 3 + 0], s = hr[x * 3 + 1], v = hr[x * 3 + 2];
-            if (h >= 10 && h <= 34 && s >= 20 && s <= 145 && v >= 105) {
-                sand_mask.row(y)[x] = 255;
+            if (h >= 80 && h <= 122 && s >= 55 && v >= 45 && static_cast<int>(bv) >= static_cast<int>(rv) + 15) {
+                ++blue_ctx_cnt;
+            }
+            if (om && om[x] != 0) continue;
+
+            // 显式排除高饱和珊瑚红/粉/鲜橙像素，避免珊瑚混入 sand_mask 污染局部 LAB 背景估计。
+            const bool is_coral_tint = ((h <= 11 || h >= 164) && s >= 65 && v >= 95);
+            if (is_coral_tint) continue;
+
+            const bool warm_ok = (h >= 12 && h <= 34 && s >= 22 && s <= 130 && v >= 105 && v <= 240 &&
+                                  (static_cast<int>(rv) - static_cast<int>(bv)) >= 16);
+            // 兼容黄昏/月光/冬季冷紫灰沙滩（实机 64a..73b 实测 RGB≈72..130, H∈[112,162], S∈[14,50]）。
+            const bool cool_ok = (h >= 112 && h <= 162 && s >= 14 && s <= 50 && v >= 62 && v <= 155 &&
+                                  std::abs(static_cast<int>(rv) - static_cast<int>(bv)) <= 24 &&
+                                  std::abs(static_cast<int>(rv) - static_cast<int>(gv)) <= 18);
+            if (warm_ok) {
+                raw_warm.row(y)[x] = 255;
+                if (is_smooth_3x3(x, y)) sm_warm.row(y)[x] = 255;
+            } else if (cool_ok) {
+                raw_cool.row(y)[x] = 255;
+                if (is_smooth_3x3(x, y)) sm_cool.row(y)[x] = 255;
             }
         }
     }
-    if (count_nonzero(sand_mask.view()) < area_from_720(15000)) return out;
 
-    const auto bg_l = masked_gaussian_blur(lf, sand_mask.view(), kWorkW, kWorkH, 6.0);
-    const auto bg_a = masked_gaussian_blur(af, sand_mask.view(), kWorkW, kWorkH, 6.0);
-    const auto bg_b = masked_gaussian_blur(bf, sand_mask.view(), kWorkW, kWorkH, 6.0);
+    const double blue_ratio = static_cast<double>(blue_ctx_cnt) / valid_total;
+    const Image open_warm = morph_open_binary(sm_warm.view(), 3);
+    const Image open_cool = morph_open_binary(sm_cool.view(), 3);
+    const int w_cnt = count_nonzero(open_warm.view());
+    const int c_cnt = count_nonzero(open_cool.view());
+
+    Image sand_bg;
+    const Image* sand_ring = nullptr;
+    if (c_cnt >= w_cnt && c_cnt >= area_from_720(22400)) {
+        if (!has_ocean && blue_ratio < 0.08) return out;
+        sand_bg = filter_components_custom(open_cool.view(), [](const ComponentStat& st, const std::vector<int>& pts) {
+            if (st.area < area_from_720(9600)) return false;
+            double sum_y = 0.0;
+            for (int p : pts) sum_y += static_cast<double>(p / kWorkW);
+            return (sum_y / static_cast<double>(pts.size())) >= (kWorkH * 300.0 / 720.0);
+        });
+        if (count_nonzero(sand_bg.view()) < area_from_720(22400)) return out;
+        sand_ring = &raw_cool;
+    } else if (w_cnt >= area_from_720(15000)) {
+        if (!has_ocean && blue_ratio < 0.08) return out;
+        const int top_h = kWorkH * 288 / 720;
+        const int top_valid = std::max(1, count_nonzero(valid.view(), {0, 0, kWorkW, top_h}));
+        const double top_warm =
+            static_cast<double>(count_nonzero(open_warm.view(), {0, 0, kWorkW, top_h})) / top_valid;
+        if (top_warm > 0.55 && !has_ocean && blue_ratio < 0.12) return out;
+        sand_bg = filter_components_custom(open_warm.view(), [](const ComponentStat& st, const std::vector<int>&) {
+            return st.area >= area_from_720(8000);
+        });
+        if (count_nonzero(sand_bg.view()) < area_from_720(15000)) return out;
+        sand_ring = &raw_warm;
+    } else {
+        return out;
+    }
+
+    const auto bg_l = masked_gaussian_blur(lf, sand_bg.view(), kWorkW, kWorkH, 6.0);
+    const auto bg_a = masked_gaussian_blur(af, sand_bg.view(), kWorkW, kWorkH, 6.0);
+    const auto bg_b = masked_gaussian_blur(bf, sand_bg.view(), kWorkW, kWorkH, 6.0);
+
+    // 紧凑玩家躯干/头部排除盒 (720p: x∈[604,676), y∈[300,464))，避免误切脚边近景珊瑚。
+    const int px0 = kWorkW * 604 / 1280;
+    const int px1 = kWorkW * 676 / 1280;
+    const int py0 = kWorkH * 300 / 720;
+    const int py1 = kWorkH * 464 / 720;
+    auto in_player_core = [&](int x, int y) -> bool {
+        return x >= px0 && x < px1 && y >= py0 && y < py1;
+    };
 
     Image cand(kWorkW, kWorkH, 1, 0);
     for (int y = kWorkH * 150 / 720; y < kWorkH * 560 / 720; ++y) {
+        const std::uint8_t* vr = valid.row(y);
+        const std::uint8_t* sr = sand_ring->row(y);
+        const std::uint8_t* om = has_om ? ocean_mask_small.row(y) : nullptr;
         for (int x = kWorkW * 120 / 1280; x < kWorkW * 1160 / 1280; ++x) {
-            if (valid.row(y)[x] == 0) continue;
-            // 排除玩家自身位置附近。
-            if (std::abs(x - kWorkW / 2) <= 16 && std::abs(y - kWorkH * 410 / 720) <= 22) continue;
+            if (vr[x] == 0 || sr[x] != 0 || (om && om[x] != 0) || in_player_core(x, y)) continue;
             const auto idx = static_cast<std::size_t>(y * kWorkW + x);
             const double dl = lf[idx] - bg_l[idx];
             const double dab = std::hypot(af[idx] - bg_a[idx], bf[idx] - bg_b[idx]);
             const double sal = std::hypot(std::max(0.0, dl), dab);
-            if ((dl >= 16.0 || (dab >= 18.0 && dl >= -4.0)) && sal >= 26.0) {
+            // 保留亮白贝壳/标签、高色度珊瑚（含亮沙滩上偏深饱和红/粉珊瑚），仍拒绝低色度暗脚印。
+            const bool bright_pop = (dl >= 15.0);
+            const bool chroma_pop = (dab >= 17.0 && dl >= -5.0);
+            const bool deep_coral_pop = (dab >= 26.0 && dl >= -26.0);
+            if ((bright_pop || chroma_pop || deep_coral_pop) && sal >= 25.0) {
                 cand.row(y)[x] = 255;
             }
         }
@@ -577,32 +767,50 @@ std::vector<BeachCollectible> detect_beach_collectibles(const ImageView& frame_b
 
     const double sx = static_cast<double>(frame_bgr.width()) / kWorkW;
     const double sy = static_cast<double>(frame_bgr.height()) / kWorkH;
-    for (const auto& st : connected_components(cand.view())) {
+    (void)filter_components_custom(cand.view(), [&](const ComponentStat& st, const std::vector<int>& pts) {
         const int a720 = static_cast<int>(std::lround(st.area * kAreaTo720));
-        if (a720 < 48 || a720 > 3800) continue;
-        // 外环沙滩占比 >= 0.72，过滤非沙滩边缘杂物与暗脚印。
+        // 放宽近景大珊瑚/连带白标签上限至 9600 (原 3800 过紧)。
+        if (a720 < 64 || a720 > 9600) return false;
+
+        // 使用未腐蚀的 sand_ring 统计 5px 外环沙滩占比（分母排除 HUD 与玩家躯干），阈值 0.56 兼容湿沙/近身边缘。
         int ring = 0, sand_on = 0;
-        const int rx0 = std::max(0, st.x - 4), ry0 = std::max(0, st.y - 4);
-        const int rx1 = std::min(kWorkW - 1, st.x + st.w + 3), ry1 = std::min(kWorkH - 1, st.y + st.h + 3);
+        const int rx0 = std::max(0, st.x - 5), ry0 = std::max(0, st.y - 5);
+        const int rx1 = std::min(kWorkW - 1, st.x + st.w + 4), ry1 = std::min(kWorkH - 1, st.y + st.h + 4);
         for (int y = ry0; y <= ry1; ++y) {
+            const std::uint8_t* vr = valid.row(y);
+            const std::uint8_t* sr = sand_ring->row(y);
             for (int x = rx0; x <= rx1; ++x) {
                 if (x >= st.x && x < st.x + st.w && y >= st.y && y < st.y + st.h) continue;
+                if (vr[x] == 0 || in_player_core(x, y)) continue;
                 ++ring;
-                if (sand_mask.row(y)[x] != 0) ++sand_on;
+                if (sr[x] != 0) ++sand_on;
             }
         }
-        if (ring < 12 || static_cast<double>(sand_on) / ring < 0.72) continue;
+        if (ring < 12 || static_cast<double>(sand_on) / ring < 0.56) return false;
+
+        // 取连通域内 85 分位显著度，避免单中心像素恰好落在空心/暗色文字处导致显著度失真。
+        std::vector<double> sals;
+        sals.reserve(pts.size());
+        for (int p : pts) {
+            const auto idx = static_cast<std::size_t>(p);
+            const double dl = lf[idx] - bg_l[idx];
+            const double dab = std::hypot(af[idx] - bg_a[idx], bf[idx] - bg_b[idx]);
+            sals.push_back(std::hypot(std::max(0.0, dl), dab));
+        }
+        const std::size_t p85_idx = std::min(sals.size() - 1, (sals.size() * 85u) / 100u);
+        std::nth_element(sals.begin(), sals.begin() + static_cast<std::ptrdiff_t>(p85_idx), sals.end());
+        const double sal = sals[p85_idx];
+
         const int cx = static_cast<int>(std::lround((st.x + st.w * 0.5) * sx));
         const int cy = static_cast<int>(std::lround((st.y + st.h * 0.5) * sy));
-        const auto cidx = static_cast<std::size_t>((st.y + st.h / 2) * kWorkW + (st.x + st.w / 2));
-        const double sal = std::hypot(std::max(0.0f, lf[cidx] - bg_l[cidx]),
-                                      std::hypot(af[cidx] - bg_a[cidx], bf[cidx] - bg_b[cidx]));
         out.push_back({{cx, cy},
                        {static_cast<int>(st.x * sx), static_cast<int>(st.y * sy),
                         std::max(1, static_cast<int>(st.w * sx)), std::max(1, static_cast<int>(st.h * sy))},
                        sal,
                        a720});
-    }
+        return false;
+    });
+
     std::sort(out.begin(), out.end(), [](const BeachCollectible& a, const BeachCollectible& b) {
         return a.saliency > b.saliency;
     });

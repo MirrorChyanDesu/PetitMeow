@@ -17,6 +17,7 @@
 #include <system_error>
 #include <vector>
 
+#include "petit/nav/task_nav_actions.hpp"
 #include "petit/png_loader.hpp"
 
 namespace petit {
@@ -623,6 +624,45 @@ ProbeResponse handle_test_template(const JsonValue& req, const ResourceResolver&
     return {kProbeExitOk, std::move(out)};
 }
 
+ProbeResponse handle_nav_detect(const JsonValue& req, const ResourceResolver& resolver) {
+    std::string img_path;
+    if (auto err = require_string_field(req, "image_path", img_path)) return *err;
+
+    std::string mode = "all";
+    if (const auto* mv = req.find("mode"); mv && !mv->is_null()) {
+        if (!mv->is_string()) {
+            return make_error(kProbeExitInvalidRequest, "invalid_request", "'mode' must be a string");
+        }
+        if (!mv->as_string().empty()) {
+            mode = mv->as_string();
+        }
+    }
+    if (mode != "objects" && mode != "arrow" && mode != "dhash" && mode != "all") {
+        return make_error(kProbeExitInvalidRequest, "invalid_request",
+                          "'mode' must be one of: objects, arrow, dhash, all");
+    }
+
+    LoadedImage frame;
+    if (auto err = load_png_checked(img_path, "image_path", false, resolver, frame)) return *err;
+
+    const Image bgr = to_bgr24(frame.img.view());
+    const std::string raw = nav_probe_detect_json(bgr.view(), mode);
+    auto parsed = parse_json(raw);
+    if (!parsed.ok() || !parsed.value.is_object()) {
+        return make_error(kProbeExitInternalError, "internal_error",
+                          "nav_probe_detect_json returned invalid JSON");
+    }
+    const auto* ok_field = parsed.value.find("ok");
+    if (ok_field && ok_field->is_bool() && !ok_field->as_bool()) {
+        const auto* err_field = parsed.value.find("error");
+        return make_error(kProbeExitInternalError, "internal_error",
+                          (err_field && err_field->is_string()) ? err_field->as_string()
+                                                                : std::string("nav_detect failed"));
+    }
+    parsed.value.set("ok", true);
+    return {kProbeExitOk, std::move(parsed.value)};
+}
+
 std::optional<ProbeResponse> read_stream_limited(std::istream& in, std::string& out) {
     out.clear();
     char buf[8192];
@@ -668,6 +708,7 @@ ProbeResponse run_probe_request(const JsonValue& req, const ProbeOptions& opts) 
         if (op == "detect_incoming_call") return handle_detect_incoming_call(req, resolver, opts);
         if (op == "detect_game_state") return handle_detect_game_state(req, resolver, opts);
         if (op == "test_template") return handle_test_template(req, resolver);
+        if (op == "nav_detect") return handle_nav_detect(req, resolver);
         return make_error(kProbeExitInvalidRequest, "invalid_request", "unsupported op: " + op);
     } catch (const std::exception& e) {
         return make_error(kProbeExitInternalError, "internal_error", e.what());

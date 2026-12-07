@@ -1,12 +1,124 @@
 #include "petit/bite_detector.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <tuple>
 
 #include "petit/png_loader.hpp"
 
 namespace petit {
+
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+constexpr int kRingOuterSamples = 36;
+constexpr int kRingInnerSamples = 18;
+
+struct TrigTables {
+    std::array<double, kRingOuterSamples> cos36{};
+    std::array<double, kRingOuterSamples> sin36{};
+    std::array<double, kRingInnerSamples> cos18{};
+    std::array<double, kRingInnerSamples> sin18{};
+
+    TrigTables() {
+        for (int i = 0; i < kRingOuterSamples; ++i) {
+            const double ang = (2.0 * kPi * i) / kRingOuterSamples;
+            cos36[static_cast<std::size_t>(i)] = std::cos(ang);
+            sin36[static_cast<std::size_t>(i)] = std::sin(ang);
+        }
+        for (int i = 0; i < kRingInnerSamples; ++i) {
+            const double ang = (2.0 * kPi * i) / kRingInnerSamples;
+            cos18[static_cast<std::size_t>(i)] = std::cos(ang);
+            sin18[static_cast<std::size_t>(i)] = std::sin(ang);
+        }
+    }
+};
+
+const TrigTables& ring_trig() {
+    static const TrigTables kTables{};
+    return kTables;
+}
+
+inline bool is_bright_gold_bgr(const std::uint8_t* p) {
+    const int b = p[0], g = p[1], r = p[2];
+    return r >= 200 && g >= 155 && (r - b) >= 85 && (g - b) >= 50;
+}
+
+inline bool is_gate_gold_hsv(const std::uint8_t* p) {
+    const int b = p[0], g = p[1], r = p[2];
+    // 快速 RGB 早退，避免对蓝/绿/暗背景调用 HSV 转换。
+    if (r < 155 || g < 110 || (r - b) < 42 || (g - b) < 18) {
+        return false;
+    }
+    std::uint8_t hh = 0, ss = 0, vv = 0;
+    bgr_to_hsv_pixel(p[0], p[1], p[2], hh, ss, vv);
+    return hh >= 12 && hh <= 36 && ss >= 80 && vv >= 155;
+}
+
+double sample_cast_button_gold_ring(const ImageView& frame_bgr,
+                                    const CoordMapper& mapper,
+                                    int* out_sampled_pixels) {
+    if (frame_bgr.empty() || frame_bgr.channels() < 3) {
+        return 0.0;
+    }
+    const int w = frame_bgr.width();
+    const int h = frame_bgr.height();
+    const double s = std::max(0.25, mapper.scale());
+    const Point cast_pt = mapper.point("cast_button");
+    const TrigTables& trig = ring_trig();
+
+    // 实机 81_bite_hit/82_bite_hit 测得咬钩脉冲金环圆心位于 (1131.5, 526.0)，较待机 cast_button (1136,546)
+    // 左偏 4*s、上移 20*s，且外环随呼吸动画在 r=72..88*s 之间波动；同时兼容以 cast_button 为圆心的校准布局。
+    const std::array<std::pair<double, double>, 2> centers = {{
+        {cast_pt.x - 4.0 * s, cast_pt.y - 20.0 * s},
+        {static_cast<double>(cast_pt.x), static_cast<double>(cast_pt.y)},
+    }};
+    constexpr std::array<double, 3> kRadii720 = {72.0, 76.0, 84.0};
+
+    int sampled = 0;
+    double best_ratio = 0.0;
+    for (const auto& [cx, cy] : centers) {
+        // 先核查内圈 r=40*s 非亮金，防止满屏金黄沙滩或实心黄钮误报。
+        int inner_gold = 0;
+        int inner_valid = 0;
+        const double r_in = 40.0 * s;
+        for (int i = 0; i < kRingInnerSamples; ++i) {
+            const int ix = static_cast<int>(std::lround(cx + r_in * trig.cos18[static_cast<std::size_t>(i)]));
+            const int iy = static_cast<int>(std::lround(cy + r_in * trig.sin18[static_cast<std::size_t>(i)]));
+            if (ix < 0 || ix >= w || iy < 0 || iy >= h) continue;
+            ++inner_valid;
+            ++sampled;
+            if (is_bright_gold_bgr(frame_bgr.ptr(ix, iy))) ++inner_gold;
+        }
+        if (inner_valid == 0 ||
+            (static_cast<double>(inner_gold) / inner_valid) > BiteDetector::kGoldRingMaxInnerRatio) {
+            continue;
+        }
+
+        for (double rad_720 : kRadii720) {
+            const double rad = rad_720 * s;
+            int hits = 0;
+            for (int i = 0; i < kRingOuterSamples; ++i) {
+                const int ox = static_cast<int>(std::lround(cx + rad * trig.cos36[static_cast<std::size_t>(i)]));
+                const int oy = static_cast<int>(std::lround(cy + rad * trig.sin36[static_cast<std::size_t>(i)]));
+                if (ox < 0 || ox >= w || oy < 0 || oy >= h) continue;
+                ++sampled;
+                if (is_bright_gold_bgr(frame_bgr.ptr(ox, oy))) ++hits;
+            }
+            const double ratio = static_cast<double>(hits) / kRingOuterSamples;
+            if (ratio > best_ratio) {
+                best_ratio = ratio;
+            }
+        }
+    }
+    if (out_sampled_pixels != nullptr) {
+        *out_sampled_pixels += sampled;
+    }
+    return best_ratio;
+}
+
+} // namespace
 
 bool BiteDetector::set_template(const Image& template_bgr, double ui_scale) {
     if (template_bgr.empty() || template_bgr.channels() < 3) {
@@ -341,67 +453,125 @@ std::optional<BiteHit> BiteDetector::detect(const ImageView& frame,
     return best;
 }
 
-double BiteDetector::cast_button_gold_ring_ratio(const ImageView& frame_bgr, const CoordMapper& mapper) {
+BiteGateResult BiteDetector::evaluate_bite_gate(const ImageView& frame_bgr,
+                                                const CoordMapper& mapper,
+                                                std::optional<Point> bobber_hint) {
+    const auto t0 = std::chrono::steady_clock::now();
+    BiteGateResult res{};
     if (frame_bgr.empty() || frame_bgr.channels() < 3) {
-        return 0.0;
+        return res;
     }
+
     const int w = frame_bgr.width();
     const int h = frame_bgr.height();
     const double s = std::max(0.25, mapper.scale());
-    const Point cast_pt = mapper.point("cast_button");
-    constexpr double kPi = 3.14159265358979323846;
-    constexpr int kOuterSamples = 36;
-    constexpr int kInnerSamples = 18;
 
-    auto is_bright_gold = [](const std::uint8_t* p) -> bool {
-        const int b = p[0], g = p[1], r = p[2];
-        return r >= 200 && g >= 155 && (r - b) >= 85 && (g - b) >= 50;
-    };
+    // 1. Cast button 外圈亮金脉冲环采样（最多 2 * (18 + 3*36) = 252 px）。
+    res.gold_ring_ratio = sample_cast_button_gold_ring(frame_bgr, mapper, &res.sampled_pixels);
+    res.ring_confirmed = (res.gold_ring_ratio >= kGoldRingRatioThreshold);
+    res.ring_triggered = (res.gold_ring_ratio >= kGoldRingGateThreshold);
 
-    // 实机 81_bite_hit/82_bite_hit 测得咬钩脉冲金环圆心位于 (1131.5, 526.0)，较待机 cast_button (1136,546)
-    // 左偏 4*s、上移 20*s，且外环随呼吸动画在 r=72..88*s 之间波动；同时兼容以 cast_button 为圆心的校准布局。
-    const std::array<std::pair<double, double>, 2> centers = {{
-        {cast_pt.x - 4.0 * s, cast_pt.y - 20.0 * s},
-        {static_cast<double>(cast_pt.x), static_cast<double>(cast_pt.y)},
-    }};
-    constexpr std::array<double, 3> kRadii720 = {72.0, 76.0, 84.0};
+    // 2. 紧凑浮标邻域（或无 hint 时避开 HUD 的稀疏网格）HSV 金色/高亮尖峰采样。
+    // 硬性预算保证总采样像素严格 < 2,000 px。
+    const int budget = std::max(0, kGateMaxSampledPixels - res.sampled_pixels);
+    const Rect search_roi = mapper.roi("bite_search").clamped(w, h);
+    if (budget > 0 && !search_roi.empty()) {
+        int gold_hits = 0;
+        int bright_hits = 0;
+        int region_samples = 0;
+        const int sc = frame_bgr.channels();
 
-    double best_ratio = 0.0;
-    for (const auto& [cx, cy] : centers) {
-        // 先核查内圈 r=40*s 非亮金，防止满屏金黄沙滩或实心黄钮误报。
-        int inner_gold = 0;
-        int inner_valid = 0;
-        const double r_in = 40.0 * s;
-        for (int i = 0; i < kInnerSamples; ++i) {
-            const double ang = (2.0 * kPi * i) / kInnerSamples;
-            const int ix = static_cast<int>(std::lround(cx + r_in * std::cos(ang)));
-            const int iy = static_cast<int>(std::lround(cy + r_in * std::sin(ang)));
-            if (ix < 0 || ix >= w || iy < 0 || iy >= h) continue;
-            ++inner_valid;
-            if (is_bright_gold(frame_bgr.ptr(ix, iy))) ++inner_gold;
-        }
-        if (inner_valid == 0 ||
-            (static_cast<double>(inner_gold) / inner_valid) > kGoldRingMaxInnerRatio) {
-            continue;
-        }
-
-        for (double rad_720 : kRadii720) {
-            const double rad = rad_720 * s;
-            int hits = 0;
-            for (int i = 0; i < kOuterSamples; ++i) {
-                const double ang = (2.0 * kPi * i) / kOuterSamples;
-                const int ox = static_cast<int>(std::lround(cx + rad * std::cos(ang)));
-                const int oy = static_cast<int>(std::lround(cy + rad * std::sin(ang)));
-                if (ox < 0 || ox >= w || oy < 0 || oy >= h) continue;
-                if (is_bright_gold(frame_bgr.ptr(ox, oy))) ++hits;
+        if (bobber_hint.has_value()) {
+            // 咬钩感叹号位于浮标正上方，窗口中心上偏 24*s，半宽/半高 96*s。
+            const int half = std::max(16, static_cast<int>(std::lround(96.0 * s)));
+            const int cy_shift = static_cast<int>(std::lround(bobber_hint->y - 24.0 * s));
+            const Rect box = Rect{bobber_hint->x - half, cy_shift - half, half * 2, half * 2}.clamped(w, h);
+            if (!box.empty()) {
+                constexpr int kGrid = 36; // 36*36 = 1296 px，叠加金环 <= 1548 px < 2000 px
+                const int cols = std::min(box.w, kGrid);
+                const int rows = std::min(box.h, std::max(1, std::min(kGrid, budget / std::max(1, cols))));
+                const double dx = static_cast<double>(box.w) / static_cast<double>(cols);
+                const double dy = static_cast<double>(box.h) / static_cast<double>(rows);
+                for (int r = 0; r < rows && res.sampled_pixels < kGateMaxSampledPixels; ++r) {
+                    const int y = std::clamp(box.y + static_cast<int>((r + 0.5) * dy), 0, h - 1);
+                    const std::uint8_t* row = frame_bgr.row(y);
+                    for (int c = 0; c < cols && res.sampled_pixels < kGateMaxSampledPixels; ++c) {
+                        const int x = std::clamp(box.x + static_cast<int>((c + 0.5) * dx), 0, w - 1);
+                        const std::uint8_t* p = row + x * sc;
+                        ++region_samples;
+                        ++res.sampled_pixels;
+                        if (is_gate_gold_hsv(p)) {
+                            ++gold_hits;
+                        } else if (p[0] >= 205 && p[1] >= 205 && p[2] >= 242) {
+                            // 浮标跃起白亮水花尖峰（低饱和极亮像素）。
+                            std::uint8_t hh = 0, ss = 0, vv = 0;
+                            bgr_to_hsv_pixel(p[0], p[1], p[2], hh, ss, vv);
+                            if (ss <= 55 && vv >= 242) {
+                                ++bright_hits;
+                            }
+                        }
+                    }
+                }
             }
-            const double ratio = static_cast<double>(hits) / kOuterSamples;
-            if (ratio > best_ratio) {
-                best_ratio = ratio;
+            if (region_samples > 0) {
+                res.bobber_gold_hits = gold_hits;
+                res.bobber_gold_ratio = static_cast<double>(gold_hits) / static_cast<double>(region_samples);
+                res.bobber_bright_ratio = static_cast<double>(bright_hits) / static_cast<double>(region_samples);
+                const bool gold_spike = (gold_hits >= 2 && res.bobber_gold_ratio <= 0.55);
+                const bool bright_spike = (res.bobber_bright_ratio >= 0.008 && res.bobber_bright_ratio <= 0.45);
+                res.bobber_triggered = gold_spike || bright_spike;
+            }
+        } else {
+            // 无浮标提示时：在核心水面带 (y: 80..540, x: 80..1160 映射自 720p) 避开左下摇杆做稀疏网格采样。
+            const Rect safe = mapper.safe_rect();
+            const int sx0 = std::max(search_roi.x, safe.x + static_cast<int>(std::lround(80.0 * s)));
+            const int sy0 = std::max(search_roi.y, safe.y + static_cast<int>(std::lround(80.0 * s)));
+            const int sx1 = std::min(search_roi.right(), safe.right() - static_cast<int>(std::lround(120.0 * s)));
+            const int sy1 = std::min(search_roi.bottom(), safe.bottom() - static_cast<int>(std::lround(180.0 * s)));
+            const Rect band = (sx1 > sx0 && sy1 > sy0) ? Rect{sx0, sy0, sx1 - sx0, sy1 - sy0} : search_roi;
+
+            const int joy_x = safe.x + static_cast<int>(std::lround(390.0 * s));
+            const int joy_y = safe.bottom() - static_cast<int>(std::lround(315.0 * s)); // 720 - 405 = 315
+            const int act_x = safe.right() - static_cast<int>(std::lround(320.0 * s)); // 1280 - 960 = 320
+            const int act_y = safe.bottom() - static_cast<int>(std::lround(200.0 * s)); // 720 - 520 = 200
+
+            // 60x29 网格剔除左下摇杆后约 1604 px，叠加金环 <= 1856 px < 2000 px。
+            const int cols = std::min(band.w, 60);
+            const int rows = std::min(band.h, 29);
+            const double dx = static_cast<double>(band.w) / static_cast<double>(std::max(1, cols));
+            const double dy = static_cast<double>(band.h) / static_cast<double>(std::max(1, rows));
+            for (int r = 0; r < rows && res.sampled_pixels < kGateMaxSampledPixels; ++r) {
+                const int y = std::clamp(band.y + static_cast<int>((r + 0.5) * dy), 0, h - 1);
+                const std::uint8_t* row = frame_bgr.row(y);
+                for (int c = 0; c < cols && res.sampled_pixels < kGateMaxSampledPixels; ++c) {
+                    const int x = std::clamp(band.x + static_cast<int>((c + 0.5) * dx), 0, w - 1);
+                    if ((x <= joy_x && y >= joy_y) || (x >= act_x && y >= act_y)) {
+                        continue;
+                    }
+                    ++region_samples;
+                    ++res.sampled_pixels;
+                    if (is_gate_gold_hsv(row + x * sc)) {
+                        ++gold_hits;
+                    }
+                }
+            }
+            if (region_samples > 0) {
+                res.bobber_gold_hits = gold_hits;
+                res.bobber_gold_ratio = static_cast<double>(gold_hits) / static_cast<double>(region_samples);
+                // 满屏亮金沙滩 (> 0.40) 不每帧拉起 18Hz 精搜，交给 3Hz safety refine 走 0.5x 金字塔。
+                res.bobber_triggered = (gold_hits >= 1 && res.bobber_gold_ratio <= 0.40);
             }
         }
     }
-    return best_ratio;
+
+    res.triggered = res.ring_triggered || res.bobber_triggered;
+    const auto t1 = std::chrono::steady_clock::now();
+    res.elapsed_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    return res;
+}
+
+double BiteDetector::cast_button_gold_ring_ratio(const ImageView& frame_bgr, const CoordMapper& mapper) {
+    return sample_cast_button_gold_ring(frame_bgr, mapper, nullptr);
 }
 
 bool BiteDetector::detect_cast_button_gold_ring(const ImageView& frame_bgr, const CoordMapper& mapper) {

@@ -8,14 +8,35 @@
 
 ## [Unreleased]
 
+### ✨ Features
+
+- (Island Mapping & Auto Woodcutting · M2) Expanded the MAA PI V2 resource pack to **28 tasks, 6 groups (`+mapping` Mapping & Gathering), 6 presets (`+AutoWoodcutting`), 120 options, 27 C++ custom actions, and 9 pipeline JSONs (`+nav_map.json`)**:
+  - `PetitIslandMapInit`: Minimum-zoom `3×3`–`4×4` serpentine swipe, `H_rect` trapezoid rectification, panorama stitching, island fingerprint, and safe ray auto-calibration (Shizuku/Root auto 2-finger pinch; Accessibility manual pinch prompt).
+  - `PetitIslandMapUpdate`: Rigid alignment resampled into the previous panorama frame with shaken fruit-tree `<=0.45`-tile anti-degradation while 100% preserving `user_overrides.json`.
+  - `PetitAutoWoodcutting`: Reads `IslandPanoramaCache` + `user_overrides.json` (including whitelist `include_zones` "chop only selected zones" and live `revision` hot-reload), running connected-component 2-opt TSP + weighted A*, `PoseEstimator2D`, and `06:00` UTC+8 daily reset to shake/chop trees and sweep drops.
+- (Dual-Mode Minimap & 4-Corner Auto-Cal · M3) Added the in-app interactive Compose map editor (`IslandMapEditorScreen` + compact `LiveMinimapCard` on `TasksScreen`: tap exclude/restore/force-include, long-press type override, drag whitelist `include_zones` & blacklist `exclude_zones`, add node, block-cell brush, 30-step undo, reset FPs, SAF `.zip` export/import, and atomic `revision++` hot-reload); added the transparent **FloatingX** floating minimap on `Display #0` for virtual displays (hard-guarded by `(shizuku|root) && activeVirtualDisplayId > 0`, process-level auto-dismiss on `accessibility`, click-through run ↔ quick edit); added 1-frame **4-corner auto-calibration** (`AutoCornerCalibrator`) in calibration mode.
+- (Task UI & Debug Screenshot Inspector) Added category `FilterChip` bar, search, and collapsible groups (drag reorder disabled while filtered), rich task detail badges, and a map editor shortcut; added the `@@PETIT:METRIC@@` live telemetry strip (FPS `cur/P50/P95`, battery temp & thermal tier, steps, targets, match score); added local `debug/runs/<run_id>/report.json` (30-run retention, included in export ZIP) and `RunDiagnosticsSheet` (metrics, errors + contextual hints, redacted copy, and pinch-zoom UID-masked screenshot gallery).
+- (Dual-Opt-In Telemetry Privacy) Upgraded optional diagnostics to dual default-off opt-in (`telemetryEnabled` and secondary `telemetryAttachScreenshots` are both `false` by default with separate consent dialogs): the master switch enriches failure reports with scrubbed `run_metrics` (zero screenshots by default); only when the secondary screenshot toggle is explicitly enabled does a failure attach at most 1 JPEG (`<= 250 KiB`, `masked_error_snapshot.jpg`) masked via `UidMasker.maskBottomRightUid` (`isSendDefaultPii=false`, `isAttachViewHierarchy=false`).
+- (MCP & `--probe` Expansion) Expanded MCP to **51 tools + 5 read-only resources** (`READ_ONLY`: `14`, adding `list_cached_islands` & `get_island_map_summary`; `CONFIG_WRITE`: `14`, adding `set_map_overrides`; `VIRTUAL_DISPLAY_CONTROL`: `23`); expanded `libpetit_agent.so --probe` to **7 ops** (`+nav_detect`).
+
+### 🚀 Improvements
+
+- (Vision Hot Path · M1) Upgraded `image_match.cpp` with exact integer SAT, zero-drift variance, ARMv8-A NEON, and `2×` pyramid; raised `ThermalPolicy` rates to `WaitBite=18 FPS` (throttled `9`) / `Reel=26 FPS` (throttled `13`); added `<2,000 px` `WaitBite` gatekeeper (`0.0039 ms/frame` host) + periodic safety refine; added `±96×±64` `Reel` dynamic tracking window; added HUD joystick/button pre-masking and `InferenceEp` (`auto/cpu/ncnn`) for `fish_n_640.onnx`.
+
+### 🐛 Bug Fixes
+
+- (Beach Collectible Detection · M1) Fixed missed detections in `detect_beach_collectibles` (`66a_coral_near` `0 -> 3`, `0 FP` across 128 non-beach negatives).
+
 ### 📚 Documentation
 
+- (v0.3 Bilingual Sync) Synced root `README`, `CHANGELOG`, `BUILDING`, categorized `docs/{zh,en}/{user,dev}/`, `.github` templates, and `ai/skills/petitmeow-setup/SKILL.md` for M1–M3, 28 tasks / 6 groups / 6 presets / 120 options, 51 MCP tools, dual-mode minimap, debug screenshot inspector, and dual-opt-in telemetry.
 - (Bilingual Overhaul) Rewrote and completed full Chinese/English documentation modeled on `architect9331/MaaPetit`'s layout and style across root docs (`README`, `CHANGELOG`, `BUILDING`) and `docs/` topic guides.
 - (Issue & PR Templates) Added standardized bilingual GitHub Issue Forms under `.github/ISSUE_TEMPLATE/` (`bug_report.yml`, `feature_request.yml`, `calibration_feedback.yml`, `documentation.yml`, `config.yml`) and `.github/PULL_REQUEST_TEMPLATE.md`.
 - (Asset Reference Sync) Synced stale `bubble_quote` / `dialogue_text` anchor ROI values and corrected the optional fish-shadow model path in documentation to `resource/model/detect/fishing/fish_n_640.onnx`.
 
 ### 🔧 CI & Engineering
 
+- (Offline Vision Benchmark · M1) Added `scripts/vision_benchmark.py` (`0 FP` hard gate), `scripts/vision_benchmark.schema.json`, and `scripts/test_vision_benchmark.py`, wired into CI Python unit tests.
 - (Directory Layout) Grouped all 6 internal Gradle helper modules under `modules/` (keeping `:project` coordinates unchanged via `settings.gradle.kts`), moved the MCP stdio proxy under `scripts/mcp/`, organized `docs/` into mirrored `zh/{user,dev}` and `en/{user,dev}` trees with a bilingual `docs/README.md` index, and synced the `resource/model/detect/fishing/fish_n_640.onnx` path across all 3 `THIRD_PARTY_NOTICES.md` copies.
 - (History Squash) Consolidated history into a clean GPG-signed initial commit (preserving full `AGPL-3.0-only` attributions), added `VERSION_CODE_OFFSET = 560` to prevent `versionCode` or preview downgrades, and wired MCP proxy unit tests into CI.
 - (Repository Cleanup) Archived local `samples/`, build artifacts in `dist/`, and legacy upstream `MaaFwApp` template files.

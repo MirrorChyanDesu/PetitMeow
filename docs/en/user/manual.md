@@ -2,7 +2,7 @@
 
 [简体中文](../../zh/user/manual.md) · **English** | [Home](../../../README.en.md) · [Changelog](../../../CHANGELOG.en.md) · [Build Guide](../../../BUILDING.en.md)
 
-Welcome to PetitMeow! This is an offline, open-source Android automation client and resource pack for *Petit Planet* (《星布谷地》), built on MaaFramework `v5.16.1` and Project Interface V2. It ships with **25 tasks**, **5 one-tap presets**, and **97 configurable options**, supporting Shizuku, Root, and Accessibility + MediaProjection backends.
+Welcome to PetitMeow! This is an offline, open-source Android automation client and resource pack for *Petit Planet* (《星布谷地》), built on MaaFramework `v5.16.1` and Project Interface V2. It ships with **28 tasks** (**6 groups**), **6 one-tap presets**, and **120 configurable options**, supporting Shizuku, Root, and Accessibility + MediaProjection backends.
 
 > PetitMeow is an independent open-source project. It interacts strictly through screen capture and simulated touch input—it never reads or modifies game memory or alters game files. Third-party automation tools may still conflict with a game's terms of service; please evaluate any risks before use.
 
@@ -55,14 +55,15 @@ Welcome to PetitMeow! This is an offline, open-source Android automation client 
 
 ### Single-Task & Queue Execution
 
-- Tasks are organized into **5 groups** (`game_control`, `routine`, `periodic`, `assist`, and `developer` collapsed by default), totaling **25 tasks**.
-- Check tasks and tap **Start Tasks** to run sequentially from top to bottom. You can also run a single task on demand, drag to reorder, or expand rows to customize their options (**97 options** total).
+- Tasks are organized into **6 groups** (`game_control`, `routine`, `periodic`, `mapping`, `assist`, and `developer` collapsed by default), totaling **28 tasks**.
+- Check tasks and tap **Start Tasks** to run sequentially from top to bottom. You can also run a single task on demand, drag to reorder, or expand rows to customize their options (**120 options** total).
+- **Category Filters, Search & Rich Details**: The Tasks screen includes a **category `FilterChip` bar**, keyword search, and **collapsible groups** (drag-to-reorder is automatically disabled while filtering/searching to avoid accidental moves), plus rich status badges and a shortcut to the **Island Map Editor**.
 - **Page Loop**: Configure loop enablement, repeat count, interval between cycles (`interval_secs`), and stop-on-error behavior per profile tab.
 - **Game Lifecycle Tasks**:
   - `PetitStartApp` (Launch & Enter *Petit Planet*): default package `com.miHoYo.Planet`, timeout `300s`, `StartApp_AutoRelaunch` enabled by default.
   - `PetitStopApp` (Close *Petit Planet*): place at the end of AFK queues; enforces target package allowlist validation before stopping.
 
-### 5 Built-In One-Tap Presets
+### 6 Built-In One-Tap Presets
 
 | Preset ID | Display Label | Included Tasks | Best For |
 | :--- | :--- | :--- | :--- |
@@ -71,13 +72,16 @@ Welcome to PetitMeow! This is an offline, open-source Android automation client 
 | `CoastalFishing` | **Coastal Patrol Fishing** (`海岸巡逻海钓`) | `PetitCoastalFishing`, `PetitStopApp` | Beach/shallows patrol sea fishing (default `20` catches / `15` min, auto U-turn at reefs or piers) |
 | `CoastalPickup` | **Scheduled Coastal Pickup** (`定时自动赶海`) | `PetitCoastalPickup`, `PetitStopApp` | 5-minute dual-lane beach patrol picking up shells & coral only, blocking snowballs, chained with clamming tongs (default `1` cycle) |
 | `ExplorationFull` | **Full Exploration Assist** (`常驻探索全开`) | `PetitExplorationAssist` | Companion helper while playing manually; enables 9 assist modules by default (rhythm, dialogue, auto-eat, auto-reel, pickup, jump, tongs, bug catch, cooking) |
+| `AutoWoodcutting` | **Auto Woodcutting & Fruit Shake** (`自动砍树摇果`) | `PetitIslandMapInit`, `PetitAutoWoodcutting`, `PetitStopApp` | Reads the cached offline island panorama to shake fruit then chop trees and sweep drops (default map reprobe every `7` targets or `1.6`-cell uncertainty); init and stop tasks are unchecked by default (auto-initializes when cache is missing) |
 
-### Bottom Docked Log, Announcements, Schedules & Overlay Ball
+### Live Metrics Strip, Bottom Docked Log, Minimap Card & Overlay
 
-- **Bottom Docked Run Log**: Streams live execution phases, detection hits, catch/pickup counters, and warnings directly at the bottom of the home screen.
+- **Live Telemetry Strip (`@@PETIT:METRIC@@`)**: Displays real-time **FPS (`cur / P50 / P95`)**, battery temperature & thermal tier, steps, targets, and match score while a task runs.
+- **Compact Live Minimap Card (`LiveMinimapCard`)**: Embedded on the Tasks screen to show live pose and planned route over the cached island panorama; tap to open the full interactive **Island Map Editor (`IslandMapEditorScreen`)**.
+- **Bottom Docked Run Log**: Streams live execution phases, detection hits, catch/pickup counters, and warnings directly at the bottom of the home screen, with quick access to **`RunDiagnosticsSheet`** for run reports and redacted screenshots.
 - **Floating Announcement Dialog**: Surfaces version notes and usage notices on first launch or after a resource pack update; accessible again anytime from settings/about.
 - **Schedules & Foreground Warning**: Schedule tabs to start automatically at configured times. Built-in health checks verify battery optimization whitelist status and display a **foreground warning** when using a foreground-only backend (such as Accessibility), since unattended scheduled runs cannot operate behind a locked screen—use Shizuku / Root virtual display for unattended schedules.
-- **Floating Overlay Ball**: Powered by `FloatingX`, offering a draggable edge-snapping bubble in foreground mode to start/stop queues, glance at status, and jump straight into **Live Calibration Mode**.
+- **Overlay Ball & Transparent Floating Minimap (`FloatingX`)**: Provides a draggable edge-snapping bubble for starting/stopping tasks and launching calibration. During **Shizuku / Root background virtual-display** runs (hard guard `(shizuku|root) && activeVirtualDisplayId > 0`), you can also show a transparent floating minimap on primary `Display #0` (click-through run mode ↔ quick edit mode; auto-dismissed at process level on Accessibility).
 
 ---
 
@@ -102,7 +106,7 @@ PetitMeow supports **three capture and touch backends**, switchable anytime unde
   - **`1080P`**: `1920×1080`, `280 DPI`
 - A freshly created virtual display (`MaaFwVirtualDisplay`) starts blank. When running on a virtual display, **you must check `PetitStartApp` at the start of the queue**: it launches `com.miHoYo.Planet` and automatically chains `PetitStartGame`, waits through white/black splash screens, pauses on `manual_login_guard` if account login appears, taps Start/Enter, and requires **2 consecutive main-world top-right HUD frames** before continuing.
 
-> For Shizuku pairing, Root setup, and Android 14–16 MediaProjection details, see [Setup Backends](setup-backends.md).
+> For Shizuku pairing, Root setup, Accessibility manual map zoom, and Android 14–16 MediaProjection details, see [Setup Backends](setup-backends.md). Note: under Accessibility foreground mode, the **FloatingX transparent floating minimap is automatically disabled/dismissed**, and map init/update prompts for manual two-finger pinch-out to minimum zoom.
 
 ---
 
@@ -160,7 +164,20 @@ The `periodic` group includes **4 fishing tasks** and **1 scheduled coastal pick
   - **Shizuku / Root (Virtual Display or Foreground)**: Concurrent multi-touch combining the left virtual joystick `(266, 523)`, safe right-side camera drag `(660, 290)` (`|dx| ≤ 220, |dy| ≤ 130` per segment, `~5.0 px/deg`), jump, and sprint.
   - **Accessibility Foreground**: Automatically degrades to segmented single-touch short steps alternating with stop-and-turn camera drags—never sends conflicting simultaneous touches.
 
-> **Current Scope**: In `v0.2`, `PetitAutoNavigate` tracks an already-lit on-screen beacon (open the in-game map and tap "Track / 寻找" on a neighbor first). Automated map-session tracking, rectified island panoramas, and `PoseEstimator2D` are planned for `v0.3`. See [Mobile Asset & Navigation Index](../dev/mobile-asset-and-nav-index.md).
+### Island Panorama Mapping, Auto-Woodcutting & Dual-Mode Minimap (`mapping` Group)
+
+Starting with the `v0.3` core milestones (M2/M3), the new **`mapping`** group adds **3 panorama mapping and gathering tasks** backed by `<piRoot>/cache/islands/<island_id>/`:
+
+| Task ID | Label | Core Behavior |
+| :--- | :--- | :--- |
+| `PetitIslandMapInit` | **Initialize Island Map** | Minimum-zoom `3×3`–`4×4` serpentine swipe, `H_rect` trapezoid rectification & panorama stitch, island fingerprinting, and safe-ray auto-calibration (automatic 2-finger pinch on Shizuku/Root; manual pinch prompt on Accessibility) |
+| `PetitIslandMapUpdate` | **Incremental Map Update** | Rigidly aligns and resamples fresh captures into the previous panorama frame, applies `<= 0.45` tile anti-degradation for shaken fruit trees, and **100% preserves `user_overrides.json`** |
+| `PetitAutoWoodcutting` | **Auto Woodcutting & Fruit Shake** | Reads `IslandPanoramaCache` + `user_overrides.json` (incl. `include_zones` whitelist **"chop only selected zones"** and `exclude_zones` blacklist), supports zero-restart `revision` hot-reload, connected-component 2-opt TSP + weighted A\*, and `PoseEstimator2D` reprobing; resets daily progress at **`06:00` (UTC+8)** |
+
+- **In-App Interactive Map Editor (`IslandMapEditorScreen`)**: Tap trees to exclude, restore, or force-include; long-press to override species/type; drag-select **whitelist `include_zones` ("chop only selected zones")** and **blacklist `exclude_zones`**; add nodes manually; paint blocked cells; undo up to 30 steps; reset false positives; and export/import via Android SAF `.zip`. Saving atomically increments `revision++` for live agent hot-reload.
+- **Dual-Mode Minimap & Primary-Screen Guard**: Alongside the compact in-app `LiveMinimapCard`, Shizuku / Root background virtual-display runs can display a **FloatingX transparent floating minimap** on primary `Display #0` (hard-guarded by `(shizuku|root) && activeVirtualDisplayId > 0`; process-level auto-dismiss on `accessibility`), switching seamlessly between click-through run mode and quick edit mode.
+
+> **Current Scope**: `IslandPanoramaCache`, `PoseEstimator2D`, and `PetitAutoWoodcutting` landed in `v0.3` M2/M3. Legacy `PetitAutoNavigate` still tracks an already-lit on-screen beacon; migrating existing fishing, coastal pickup, bug catching, and NPC navigation onto `IslandPanoramaCache` is scheduled for **M4**. See [Mobile Asset & Navigation Index](../dev/mobile-asset-and-nav-index.md).
 
 ---
 
@@ -227,6 +244,7 @@ Open from the **Overlay Ball → Calibration Mode** or **Home / Settings → Cal
   2. **3-Second Countdown**: Time to switch back into the game to open popups, title screen, or hold a cast bobber.
   3. **5-Frame Burst (`300ms` interval)**: Transient cues such as golden `bite_icon`, red line tension, yellow tongs/bug icons, and rhythm banners.
 - **51 Calibration Slots**: **`18` points + `33` ROIs** mapped with `MatchHeight` 9-grid safe-area scaling (`refHeight = 720.0`; reads `DisplayCutout` and gesture bar insets automatically in foreground mode, `0,0,0,0` on virtual display). Supports category filter chips, pinch-to-zoom, crosshair/corner drag, and one-tap PNG template cropping into `overrides/images/`.
+- **1-Frame 4-Corner Auto-Calibration (`AutoCornerCalibrator`)**: On an idle overworld screenshot, tap **4-Corner Auto-Calibrate** to detect the top-left phone icon, top-right HUD cluster, right tool column, and bottom-left joystick offline, presenting a **preview confirmation dialog** before applying any offsets.
 - **Offline Zip Export / Import**: Package `<piRoot>/overrides/` via Android SAF `.zip` for backup or sharing across identical device models. Imports run strict **zip-slip path traversal validation** before extracting.
 
 > See the complete 51-slot reference table and recommended calibration order in [Calibration Guide](calibration-guide.md).
@@ -242,16 +260,16 @@ Open from the **Overlay Ball → Calibration Mode** or **Home / Settings → Cal
 Lets external desktop/local AI clients (Claude Code, Codex, Cursor, etc.) reuse PetitMeow's active backend and virtual display:
 
 - **Pure Local, Zero Internet**: Built with zero third-party HTTP dependencies (Streamable HTTP) and never bundles or calls any LLM API.
-- **48 Tools + 5 Read-Only Resources** (three independent permission tiers, hot-applied without restarting the listener):
-  - `READ_ONLY` (**12 tools**, enabled once MCP turns on): setup status, task list, options, manual, backups, scrubbed logs, runtime health, anchor overrides, etc.
-  - `CONFIG_WRITE` (**13 tools**, off by default): add/remove/reorder/update tasks, atomic batch updates (auto-backup), anchor overrides, in-memory `pipeline_override`, custom redeem codes.
-  - `VIRTUAL_DISPLAY_CONTROL` (**23 tools**, off by default): locked strictly to `MaaFwVirtualDisplay` (`displayId > 0`)—**unattended touch on primary `Display #0` is forbidden**; screenshots default to `mask_uid=true` (bottom-right UID blacked out).
+- **51 Tools + 5 Read-Only Resources** (three independent permission tiers, hot-applied without restarting the listener):
+  - `READ_ONLY` (**14 tools**, enabled once MCP turns on): setup status, task list, options, manual, backups, scrubbed logs, runtime health, anchor overrides, plus cached island map inspection (`list_cached_islands`, `get_island_map_summary` omitting `self_player_name`).
+  - `CONFIG_WRITE` (**14 tools**, off by default): add/remove/reorder/update tasks, atomic batch updates (auto-backup), anchor overrides, in-memory `pipeline_override`, custom redeem codes, plus island map overrides (`set_map_overrides` with pre-write `user_overrides.backup.json` and atomic `revision++` hot-reload).
+  - `VIRTUAL_DISPLAY_CONTROL` (**23 tools**, off by default): locked strictly to `MaaFwVirtualDisplay` (`displayId > 0`)—**unattended touch on primary `Display #0` is forbidden**; screenshots default to `mask_uid=true` (bottom-right UID blacked out). Underlying `--probe` now exposes 7 offline vision ops (incl. `nav_detect`).
   - **5 Read-Only Resources**: `petitmeow://status`, `petitmeow://tasks`, `petitmeow://anchors`, `petitmeow://templates`, `petitmeow://manual`.
 - **Connection Methods**:
   - **`adb forward` Loopback Tunnel (Strongly Recommended)**: Binds only `127.0.0.1:18421`, bridged via the zero-dependency Python 3 stdio proxy `scripts/mcp/petitmeow_mcp_proxy.py` with a 64-character lowercase hex Bearer token.
   - **Opt-In LAN Binding**: Requires explicit risk confirmation dialog; listens on `0.0.0.0:<port>` over plaintext HTTP. **Use only temporarily on trusted private LANs—never on public Wi-Fi.**
 
-> Full 48-tool catalog and JSON snippets are documented in [MCP Server Guide](mcp-guide.md).
+> Full 51-tool catalog and JSON snippets are documented in [MCP Server Guide](mcp-guide.md).
 
 ### BYOK AI Assistant (`ai/`, Off by Default)
 
@@ -276,10 +294,12 @@ For users who want in-app troubleshooting powered by their own OpenAI-compatible
 - **RAII `TouchGuard`**: Every press, move, and hold contact in the native agent is owned by `TouchGuard`. Normal exit, errors, timeouts, thermal pause, or emergency stop automatically release all active touches so inputs never stick.
 - **Dual Volume-Key Emergency Stop (`300ms`)**: With the accessibility helper enabled, pressing **Volume Up + Volume Down within `300ms`** while a task is running (`isBusy`) immediately calls `stop()`, releases all contacts, and shows a toast.
 - **Battery Thermal Guard** (thresholds customizable in Settings):
-  - **`≥ 44.0°C` (`throttle`)**: Halves capture frame rate (`fps_scale = 0.5`) to cool down.
+  - **`≥ 44.0°C` (`throttle`)**: Halves capture frame rate (`fps_scale = 0.5`: WaitBite `9 FPS`, Reel `13 FPS`) to cool down.
   - **`≥ 47.0°C` (`pause`)**: Stops active tasks, releases touches, and posts an overheat notification.
-  - **`≤ 41.5°C` (`normal` hysteresis recovery)**: Restores normal rates (`2.5 FPS` idle/dialogue, `9 FPS` waiting bite, `18 FPS` reeling).
-- **Opt-In Anonymous Telemetry (Off by Default)**: Powered by `sentry-android-core` with auto-init disabled. Sends crash stacks and `TelemetryScrubber`-sanitized failure summaries only after you opt in under Settings; hard-locked to `traces_sample_rate = 0.0` and **`failure_attachments_sample_rate = 0.0` (zero screenshots or file attachments)**.
+  - **`≤ 41.5°C` (`normal` hysteresis recovery)**: Restores normal rates (`2.5 FPS` idle/dialogue, `18 FPS` WaitBite, `26 FPS` Reel).
+- **Dual-Opt-In Anonymous Telemetry (Both Strictly Off by Default)**: Powered by `sentry-android-core` with auto-init disabled (`isSendDefaultPii = false`, `isAttachViewHierarchy = false`, `traces_sample_rate = 0.0`). Both the master `telemetryEnabled` toggle and the secondary `telemetryAttachScreenshots` toggle **default to `false`**, each gated by its own consent dialog:
+  - **Master `telemetryEnabled` only**: Uploads anonymized crash stacks, `TelemetryScrubber`-sanitized failure summaries, and scrubbed `run_metrics` (**zero screenshots by default**).
+  - **Secondary `telemetryAttachScreenshots` explicitly enabled**: Allows a failure report to attach at most **1 JPEG (`<= 250 KiB`, `masked_error_snapshot.jpg`)** with the bottom-right UID masked via `UidMasker.maskBottomRightUid` prior to upload.
 - **Cloud-Backup & Device-Transfer Exclusions**: Both `backup_rules.xml` (API ≤ 30) and `data_extraction_rules.xml` (API 31+) exclude `petit_mcp_settings.xml` (MCP Bearer token), `petit_ai_settings.xml` (encrypted BYOK AI key), and `unlock/` (recorded unlock gestures) from Android Auto Backup and device-to-device transfers.
 - **`interface.json` URL Allowlist**: `scripts/build-resource-pack.ps1` and CI enforce a strict URL allowlist—only the top-level `github` repo URL and a standard HTTPS `telemetry.sentry.dsn` (with zero attachment sampling) are allowed; all other `http(s)://` URLs in keys or values fail validation.
 
@@ -295,9 +315,14 @@ For users who want in-app troubleshooting powered by their own OpenAI-compatible
   - `universal` installs (APKs without ABI tags) **only match `universal` APKs** and never silently switch to a single-ABI split.
   - See [CI / CD Workflows](../dev/ci-workflows.md) for full release pipeline details.
 
-### Log Export (Last 7 Days)
+### Log Export (Last 7 Days) & Run Diagnostics Inspector (`RunDiagnosticsSheet`)
 
-- Export logs locally from Settings or the Logs screen. Per `petitmeow.pi-profile.yaml`, this bundles app logs and agent **`debug/**/*.log` files from the last 7 days** into a user-chosen destination without uploading anything automatically.
+- Every run writes a local diagnostic report to `<piRoot>/debug/runs/<run_id>/report.json` (**retaining the latest 30 runs**, bundled into the exported log ZIP).
+- Open **`RunDiagnosticsSheet`** to inspect:
+  - **Metrics**: live/summary FPS (`cur / P50 / P95`), thermal tier, steps, targets, and match score;
+  - **Errors & hints**: contextual troubleshooting hints with one-tap **redacted copy**;
+  - **UID-masked screenshot gallery**: pinch-to-zoom viewer for saved error/debug frames with the bottom-right UID blacked out.
+- Export logs locally from Settings or the Logs screen. Per `petitmeow.pi-profile.yaml`, this bundles app logs, run reports, and agent **`debug/**/*.log` files from the last 7 days** into a user-chosen destination without uploading anything automatically.
 
 ### `PetitInspectUI` Offline Snapshot
 

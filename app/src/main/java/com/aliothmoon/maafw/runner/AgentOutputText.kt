@@ -47,7 +47,8 @@ internal fun parseStructuredAgentLine(line: String): ParsedAgentLine? {
     return null
 }
 
-private fun isStructuredLine(line: String): Boolean = parseStructuredAgentLine(line) != null
+private fun isStructuredLine(line: String): Boolean =
+    parseStructuredAgentLine(line) != null || isPetitMetricLine(line)
 
 /**
  * 特权进程按窗口攒批，一批里可能前一行是终端日志、后一行就是写给用户看的 HTML 或结构化进度行，

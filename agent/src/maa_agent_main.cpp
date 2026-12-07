@@ -19,6 +19,7 @@
 #include "petit/exploration_vision.hpp"
 #include "petit/food_vision.hpp"
 #include "petit/json_lite.hpp"
+#include "petit/nav/task_nav_actions.hpp"
 #include "petit/ort_fish_engine.hpp"
 #include "petit/probe_runner.hpp"
 #include "petit/resource_resolver.hpp"
@@ -61,6 +62,12 @@ void log_user(const char* level, std::string_view msg) {
 }
 
 void log_from_ctx(std::string_view msg) {
+    if (msg.rfind("@@PETIT:METRIC@@ ", 0) == 0) {
+        std::fwrite(msg.data(), 1, msg.size(), stdout);
+        std::fputc('\n', stdout);
+        std::fflush(stdout);
+        return;
+    }
     if (msg.rfind("[ok] ", 0) == 0) {
         log_user("OK", msg.substr(5));
     } else if (msg.rfind("[warn] ", 0) == 0) {
@@ -344,8 +351,14 @@ private:
 // 委派 MaaFramework v5.16.1 原生 NeuralNetworkDetect（零 ORT struct 偏移风险，复用 session 缓存）。
 class MaaNeuralFishProvider final : public petit::INeuralDetectProvider {
 public:
-    MaaNeuralFishProvider(MaaContext* ctx, MaaTasker* tasker, bool model_exists)
-        : ctx_(ctx), tasker_(tasker), available_(ctx != nullptr && tasker != nullptr && model_exists) {}
+    MaaNeuralFishProvider(MaaContext* ctx,
+                          MaaTasker* tasker,
+                          bool model_exists,
+                          const petit::CoordMapper* mapper = nullptr)
+        : ctx_(ctx),
+          tasker_(tasker),
+          mapper_(mapper),
+          available_(ctx != nullptr && tasker != nullptr && model_exists) {}
 
     bool is_available() const override { return available_ && !disabled_after_err_; }
 
@@ -353,8 +366,18 @@ public:
                                                   const petit::Rect& roi,
                                                   double conf_threshold) override {
         if (!is_available() || frame.empty() || roi.empty()) return {};
-        const petit::Image bgr = petit::to_bgr24(frame);
-        MaaImageBuffer* img_buf = make_cv8uc3_buffer(bgr);
+        petit::Image masked = petit::to_bgr24(frame);
+        if (mapper_ != nullptr &&
+            mapper_->frame_width() == masked.width() &&
+            mapper_->frame_height() == masked.height()) {
+            petit::mask_hud_for_fish_detect(masked, *mapper_);
+        } else {
+            const petit::CoordMapper local_mapper(
+                masked.width(), masked.height(),
+                mapper_ != nullptr ? mapper_->safe_insets() : petit::Insets{});
+            petit::mask_hud_for_fish_detect(masked, local_mapper);
+        }
+        MaaImageBuffer* img_buf = make_cv8uc3_buffer(masked);
         if (!img_buf) return {};
 
         const std::string param =
@@ -394,6 +417,7 @@ public:
 private:
     MaaContext* ctx_ = nullptr;
     MaaTasker* tasker_ = nullptr;
+    const petit::CoordMapper* mapper_ = nullptr;
     bool available_ = false;
     bool disabled_after_err_ = false;
     int fail_streak_ = 0;
@@ -467,7 +491,7 @@ struct ActionSession {
           app_launcher(ctrl),
           frame_source(ctrl),
           ocr(ctx, tasker),
-          nn_fish(ctx, tasker, rt.fish_model_present),
+          nn_fish(ctx, tasker, rt.fish_model_present, &mapper),
           thermal(petit::ThermalPolicy::from_environment()),
           mapper(1280, 720, rt.safe_insets) {
         auto first = frame_source.capture();
@@ -712,6 +736,15 @@ DEFINE_ACTION(act_inspect_ui, "PetitInspectUI", false, {
     log_user(r.ok ? "OK" : "ERR", "界面诊断（OCR " + std::to_string(r.ocr_hits_total) + " 条）：" + r.message);
     return r.ok;
 })
+DEFINE_ACTION(act_island_map_init, "PetitIslandMapInit", true, {
+    return petit::run_island_map_init(ctx, petit::nav::IslandMapInitConfig::from_json(p));
+})
+DEFINE_ACTION(act_island_map_update, "PetitIslandMapUpdate", true, {
+    return petit::run_island_map_update(ctx, petit::nav::IslandMapUpdateConfig::from_json(p));
+})
+DEFINE_ACTION(act_auto_woodcutting, "PetitAutoWoodcutting", true, {
+    return petit::run_auto_woodcutting(ctx, petit::nav::AutoWoodcuttingConfig::from_json(p));
+})
 
 #undef DEFINE_ACTION
 
@@ -736,7 +769,7 @@ int main(int argc, char** argv) {
     runtime.init_from_env();
 
     struct ActionReg { const char* name; MaaCustomActionCallback cb; };
-    // 注册全量 24 个自定义 Action（23 个任务 Action + PetitStartApp 串联的 PetitStartGame，配合 2 个内置 StartApp/StopApp 覆盖全 25 任务）。
+    // 注册全量 27 个自定义 Action（26 个任务 Action + PetitStartApp 串联的 PetitStartGame，配合 2 个内置 StartApp/StopApp 覆盖全 28 任务）。
     const ActionReg kActions[] = {
         {"PetitStartGame", act_start_game},
         {"PetitClaimMail", act_claim_mail},
@@ -762,6 +795,9 @@ int main(int argc, char** argv) {
         {"PetitAutoDialogue", act_auto_dialogue},
         {"PetitAutoNavigate", act_auto_navigate},
         {"PetitInspectUI", act_inspect_ui},
+        {"PetitIslandMapInit", act_island_map_init},
+        {"PetitIslandMapUpdate", act_island_map_update},
+        {"PetitAutoWoodcutting", act_auto_woodcutting},
     };
     for (const auto& reg : kActions) {
         if (!MaaAgentServerRegisterCustomAction(reg.name, reg.cb, &runtime)) {
@@ -770,7 +806,7 @@ int main(int argc, char** argv) {
         }
     }
 
-    log_diag(std::string("已注册 24 个自定义 Action，连接 MaaAgentClient identifier=") + identifier);
+    log_diag(std::string("已注册 27 个自定义 Action，连接 MaaAgentClient identifier=") + identifier);
     if (!MaaAgentServerStartUp(identifier)) {
         log_stderr("MaaAgentServerStartUp 失败");
         return 1;

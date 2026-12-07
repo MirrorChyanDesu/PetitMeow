@@ -329,10 +329,10 @@ class CapabilityRegistryAndToolsTest {
         DefaultCapabilityContext(platform, permissionChecker = { it in tiers })
 
     @Test
-    fun `registry exposes exact 48 tools across 3 permission tiers and 5 read-only resources`() {
+    fun `registry exposes exact 51 tools across 3 permission tiers and 5 read-only resources`() {
         val allTiers = PermissionTier.entries.toSet()
         val allTools = registry.listTools(allTiers)
-        assertEquals(48, allTools.size)
+        assertEquals(51, allTools.size)
 
         val expectedReadOnly = setOf(
             "get_setup_status",
@@ -347,6 +347,8 @@ class CapabilityRegistryAndToolsTest {
             "get_session_overrides",
             "get_device_and_backend_info",
             "get_anchor_overrides",
+            "list_cached_islands",
+            "get_island_map_summary",
         )
         val expectedConfigWrite = setOf(
             "set_task_enabled",
@@ -362,6 +364,7 @@ class CapabilityRegistryAndToolsTest {
             "set_anchor_override",
             "reset_anchor_overrides",
             "manage_redeem_codes",
+            "set_map_overrides",
         )
         val expectedVdControl = setOf(
             "get_virtual_display_status",
@@ -389,8 +392,8 @@ class CapabilityRegistryAndToolsTest {
             "wait_for_ui_state",
         )
 
-        assertEquals(12, expectedReadOnly.size)
-        assertEquals(13, expectedConfigWrite.size)
+        assertEquals(14, expectedReadOnly.size)
+        assertEquals(14, expectedConfigWrite.size)
         assertEquals(23, expectedVdControl.size)
 
         assertEquals(expectedReadOnly, registry.listTools(setOf(PermissionTier.READ_ONLY)).map { it.name }.toSet())

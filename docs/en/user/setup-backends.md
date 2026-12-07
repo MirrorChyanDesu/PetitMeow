@@ -69,6 +69,7 @@ Because Android's `AccessibilityService.dispatchGesture()` introduces IPC schedu
 - **Conservative fishing red-line pulse**: Relaxes the hold/release cycle from `45ms / 115ms` to `85ms / 195ms`, and keeps the touch released throughout frame capture to prevent gesture-queue pile-up that could snap the line or delay stopping.
 - **Multi-touch patrol auto-degradation**: Under Shizuku / Root, coastal / river / bridge fishing, scheduled coastal pickup, and beacon navigation support concurrent multi-touch (virtual joystick + camera drag + action). Under Accessibility, they automatically degrade to segmented single-finger short steps and stop-to-turn camera drags—never issuing conflicting concurrent contacts.
 - **Stroke continuation & emergency-stop cleanup**: Long-press reeling uses API 26+ `StrokeDescription(..., willContinue=true)` segmented continuation. Stopping a task, encountering an error, or triggering emergency stop cancels active strokes immediately.
+- **Floating minimap & map-zoom degradation**: Accessibility foreground mode automatically disables and dismisses the **FloatingX transparent floating minimap** overlay on `Display #0` (restricted to active Shizuku / Root virtual displays). During `PetitIslandMapInit` / `PetitIslandMapUpdate`, where automated two-finger pinch-out is unavailable, the agent prompts you to manually pinch out the map to minimum zoom before continuing.
 
 > For steadier high-tension red-line control on large/rare fish, or for unattended background virtual-display runs, switch to the **Shizuku** backend.
 
@@ -78,6 +79,6 @@ Because Android's `AccessibilityService.dispatchGesture()` introduces IPC schedu
 
 - **Volume-key emergency stop**: With the Accessibility service enabled, pressing **Volume Up + Volume Down together within `300ms`** while a task is running (`isBusy`) immediately calls `stop()`, terminates the task, releases all touch contacts, and shows a confirmation notice.
 - **Battery thermal guard**: Monitors system battery temperature while tasks are running (default thresholds are configurable in Settings):
-  - `≥ 44.0°C`: Enters `throttle` state (`fps_scale = 0.5`, halving sampling frame rate to cool down).
+  - `≥ 44.0°C`: Enters `throttle` state (`fps_scale = 0.5`, halving sampling frame rate to cool down: WaitBite `9 FPS`, Reel `13 FPS`).
   - `≥ 47.0°C`: Enters `pause` overheat protection, immediately stops the task, releases all contacts, and posts a system notification.
-  - `≤ 41.5°C`: Hysteresis recovery back to `normal` sampling cadence (idle/dialogue `2.5 FPS`, waiting for bite `9 FPS`, reeling `18 FPS`).
+  - `≤ 41.5°C`: Hysteresis recovery back to `normal` sampling cadence (idle/dialogue `2.5 FPS`, WaitBite `18 FPS`, Reel `26 FPS`).

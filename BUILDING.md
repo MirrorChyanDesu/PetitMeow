@@ -141,23 +141,20 @@ $env:KEY_PASSWORD = '<key-password>'
 # 1. 双语 i18n 键一致性与中文字面量白名单检查
 python scripts/check_i18n_strings.py
 
-# 2. CI 预览版版本号计算脚本单测
-python -m unittest scripts/test_ci_preview_version.py
+# 2. Python 单元测试（CI 预览版号、本地 MCP stdio 代理、离线视觉基准脚本）
+python -m unittest scripts/test_ci_preview_version.py scripts/mcp/test_petitmeow_mcp_proxy.py scripts/test_vision_benchmark.py
 
-# 3. 本地 MCP stdio 代理单测（使用本地环回 mock 服务器）
-python -m unittest scripts/mcp/test_petitmeow_mcp_proxy.py
-
-# 4. 资源包完整性、模型 SHA-256、interface.json 外链白名单、禁入键帽图与许可三副本校验
+# 3. 资源包完整性、模型 SHA-256、interface.json 外链白名单、禁入键帽图与许可三副本校验
 pwsh -NoProfile -File scripts/build-resource-pack.ps1 -VerifyOnly
 pwsh -NoProfile -File scripts/build-resource-pack.ps1 -NoModels -VerifyOnly
 
-# 5. C++20 宿主机核心库编译与 ctest 单测（通过 PETIT_REPO_RESOURCE_DIR 定位资源，无硬编码路径）
+# 4. C++20 宿主机核心库编译与 ctest 单测（通过 PETIT_REPO_RESOURCE_DIR 定位资源，无硬编码路径）
 pwsh -NoProfile -File scripts/build-agent.ps1 -HostOnly
 
-# 6. Android JVM 单元测试
+# 5. Android JVM 单元测试
 .\gradlew.bat :app:testDebugUnitTest -Pbuild.debugAbi=arm64-v8a
 
-# 7. Release R8 保留类校验（:app:assembleRelease 会自动触发 finalizedBy）
+# 6. Release R8 保留类校验（:app:assembleRelease 会自动触发 finalizedBy）
 .\gradlew.bat :app:verifyReleaseR8Keeps -Pbuild.releaseAbi=arm64-v8a
 ```
 
@@ -187,7 +184,7 @@ pwsh -NoProfile -File scripts/build-agent.ps1 -HostOnly
 - **主要 Android / Gradle 依赖**（固定于 `gradle/libs.versions.toml`）：
   - Compose BOM `2026.05.01`、Koin `4.2.1`、OkHttp `5.1.0`、JNA `5.18.1`
   - Shizuku `13.1.5`、`libsu` `6.0.0`
-  - `sentry-android-core` `8.58.0`（`MIT`，默认关闭 opt-in，在 `AndroidManifest.xml` 禁用 `auto-init`）
+  - `sentry-android-core` `8.58.0`（`MIT`，双重默认关闭 opt-in：`telemetryEnabled` 与二次 `telemetryAttachScreenshots` 均默认 `false`，在 `AndroidManifest.xml` 禁用 `auto-init`，`isSendDefaultPii=false`、`isAttachViewHierarchy=false`）
 
 ### 模型与数据清单校验值（`resource/manifest.json`）
 
@@ -222,15 +219,15 @@ pwsh -NoProfile -File scripts/build-agent.ps1 -HostOnly
 ## 开发与调试
 
 - 模块分层、AIDL 通道、三层资源解析与核心数据结构见 [docs/zh/dev/architecture.md](docs/zh/dev/architecture.md)。
-- 本地 MCP Server（48 工具 + 5 资源）及 PC stdio 代理接入见 [docs/zh/user/mcp-guide.md](docs/zh/user/mcp-guide.md)。
-- 18 点位 + 33 ROI 校准槽位说明见 [docs/zh/user/calibration-guide.md](docs/zh/user/calibration-guide.md)。
-- `libpetit_agent.so --probe` 支持离线批量验证 6 项视觉探针操作，无需反复手动触发游戏任务。
+- 本地 MCP Server（51 工具 + 5 资源）及 PC stdio 代理接入见 [docs/zh/user/mcp-guide.md](docs/zh/user/mcp-guide.md)。
+- 18 点位 + 33 ROI 校准槽位与单帧四角自动校准说明见 [docs/zh/user/calibration-guide.md](docs/zh/user/calibration-guide.md)。
+- `libpetit_agent.so --probe` 支持离线批量验证 **7 项**视觉探针操作（含 `nav_detect`），无需反复手动触发游戏任务；配合 `scripts/vision_benchmark.py`（模式定义见 `scripts/vision_benchmark.schema.json`）可在本地样本集上执行含 **`0 FP` 硬门禁**的离线视觉基准回归。
 
 ## 源码范围与开源许可
 
 仓库主要源码与模块构成：
 
 - **Gradle 模块**：`:app`，位于 `modules/` 下的 6 个内部辅助子模块（`:hidden-api`、`:annotation-api`、`:ksp-processor`、`:semi-icons`、`:macrobenchmark`、`:testapp`），以及约定插件独立构建 `build-logic/`。
-- **核心目录**：`agent/`（C++20 Native Agent 与离线单测）、`resource/`（MAA PI V2 资源包根）、`scripts/`（构建/校验/版本脚本与 `scripts/mcp/` Python stdio 代理及单测）、`ai/`（MCP Agent 技能定义）、`docs/`（`zh/{user,dev}` 与 `en/{user,dev}` 分类双语文档及 `docs/README.md` 总导航）、`licenses/`（上游许可原文）、`.github/`（CI/CD 工作流与双语 Issue/PR 模板）与根目录配方 `petitmeow.pi-profile.yaml`。
+- **核心目录**：`agent/`（C++20 Native Agent、NEON 视觉热路径、`nav/` 岛屿全景/位姿/A*/TSP 模块与离线单测）、`resource/`（MAA PI V2 资源包根：28 任务 / 6 分组 / 6 预设 / 120 选项 / 9 个 Pipeline JSON）、`scripts/`（构建/校验/版本/离线视觉基准 `vision_benchmark.py` 与 `scripts/mcp/` Python stdio 代理及单测）、`ai/`（MCP Agent 技能定义）、`docs/`（`zh/{user,dev}` 与 `en/{user,dev}` 分类双语文档及 `docs/README.md` 总导航）、`licenses/`（上游许可原文）、`.github/`（CI/CD 工作流与双语 Issue/PR 模板）与根目录配方 `petitmeow.pi-profile.yaml`。
 
 本项目源码采用 **[AGPL-3.0-only](LICENSE)**；上游组件与模型/素材保留各自独立许可，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 与 [licenses/](licenses/)。

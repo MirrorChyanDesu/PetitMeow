@@ -2,7 +2,7 @@
 
 **简体中文** · [English](../../en/user/manual.md) | [返回首页](../../../README.md) · [更新日志](../../../CHANGELOG.md) · [构建指南](../../../BUILDING.md)
 
-欢迎使用 PetitMeow（星布喵）。这是一款面向《星布谷地》（*Petit Planet*）Android 端的纯离线开源自动化客户端与资源包（基于 MaaFramework `v5.16.1` 与 Project Interface V2），内置 **25 项任务**、**5 套一键预设** 与 **97 项可调参数**，支持 Shizuku、Root 以及无障碍 + MediaProjection 三种运行后端。
+欢迎使用 PetitMeow（星布喵）。这是一款面向《星布谷地》（*Petit Planet*）Android 端的纯离线开源自动化客户端与资源包（基于 MaaFramework `v5.16.1` 与 Project Interface V2），内置 **28 项任务**（**6 个分组**）、**6 套一键预设** 与 **120 项可调参数**，支持 Shizuku、Root 以及无障碍 + MediaProjection 三种运行后端。
 
 > PetitMeow 是独立开源项目，仅通过图像识别与模拟触控交互，不读取或修改游戏内存、不篡改游戏文件。第三方自动化工具仍可能不符合游戏服务条款，使用前请自行评估风险。
 
@@ -55,14 +55,15 @@
 
 ### 单任务与队列执行
 
-- 任务按 **5 个分组**组织（`game_control` 游戏启停、`routine` 日常领取、`periodic` 钓鱼与赶海、`assist` 常驻探索辅助、`developer` 开发与调试，默认折叠），共 **25 项任务**。
-- 在主界面勾选任务后点击 **开始任务**，客户端会按列表自上而下顺序执行；也可单独触发某一条任务、拖拽调整执行顺序，或展开每条任务调整专属选项（共 97 项参数）。
+- 任务按 **6 个分组**组织（`game_control` 游戏启停、`routine` 日常领取、`periodic` 钓鱼与赶海、`mapping` 地图与采集、`assist` 常驻探索辅助、`developer` 开发与调试，默认折叠），共 **28 项任务**。
+- 在主界面勾选任务后点击 **开始任务**，客户端会按列表自上而下顺序执行；也可单独触发某一条任务、拖拽调整执行顺序，或展开每条任务调整专属选项（共 **120 项参数**）。
+- **分类筛选、搜索与富详情**：任务页顶部提供 **分类 `FilterChip` 筛选栏**、关键词搜索框与**可折叠分组**（筛选或搜索激活时自动禁用拖拽排序以防误排）；任务卡片支持富状态徽章与直达 **岛屿地图编辑器** 的快捷入口。
 - **页面队列循环**：支持为配置页设置循环开关、循环次数、轮次间隔秒数与遇错停止策略。
 - **游戏启停任务**：
   - `PetitStartApp`（启动并进入星布谷地）：默认包名 `com.miHoYo.Planet`、超时 `300s`、默认开启 `StartApp_AutoRelaunch`。
   - `PetitStopApp`（关闭星布谷地）：建议放在挂机队列末尾，仅按白名单关闭目标游戏包。
 
-### 5 套内置一键预设
+### 6 套内置一键预设
 
 | 预设 ID | 中文名称 | 默认编排任务 | 适用场景 |
 | :--- | :--- | :--- | :--- |
@@ -71,13 +72,16 @@
 | `CoastalFishing` | **海岸巡逻海钓** | `PetitCoastalFishing`、`PetitStopApp` | 海边沙滩往返巡逻海钓（默认 `20` 条 / `15` 分钟，遇礁石或栈桥自动掉头） |
 | `CoastalPickup` | **定时自动赶海** | `PetitCoastalPickup`、`PetitStopApp` | 沿沙滩双道巡逻 `5` 分钟，仅拾取贝壳与珊瑚枝、屏蔽雪球并联动钳子赶海（默认 `1` 轮） |
 | `ExplorationFull` | **常驻探索全开** | `PetitExplorationAssist` | 手动跑图伴随辅助，默认开启节拍演奏、对话、吃食、收线、拾取、跳跃、钳子、捕虫与烹饪 9 项子功能 |
+| `AutoWoodcutting` | **自动砍树摇果** | `PetitIslandMapInit`、`PetitAutoWoodcutting`、`PetitStopApp` | 读取当前岛屿离线全景缓存，按先摇果后砍树策略遍历并清扫掉落物（默认每 `7` 棵或不确定度超 `1.6` 格开图纠偏）；首次建图与关闭默认取消勾选（无缓存时自动建图） |
 
-### 底部停靠日志、公告弹窗、定时与悬浮球
+### 实时指标条、底部停靠日志、小地图卡片与悬浮球
 
-- **底部停靠运行日志**：主界面底部实时展示当前阶段、识别命中、钓获/拾取计数与异常告警，可随时展开排查。
+- **实时遥测指标条（`@@PETIT:METRIC@@`）**：运行期间顶部/任务页实时展示 **FPS（当前 / P50 / P95）**、电池温度与热控档位、已执行步数、目标进度与模板匹配分。
+- **紧凑实时小地图卡片（`LiveMinimapCard`）**：任务页内嵌当前缓存岛屿的缩略实时位姿与路径视图，点击即可进入全屏交互式 **岛屿地图编辑器（`IslandMapEditorScreen`）**。
+- **底部停靠运行日志**：主界面底部实时展示当前阶段、识别命中、钓获/拾取计数与异常告警，可随时展开排查，或打开 **运行诊断面板（`RunDiagnosticsSheet`）** 查看历史报告与脱敏截图。
 - **浮动公告弹窗**：首次加载或资源包版本更新时以浮动弹窗呈现说明与注意事项，确认后可随时在设置/关于页重看。
 - **定时任务与前台提醒**：定时页支持按时间计划自动启动指定配置页。系统会检查电池优化白名单等健康项；若当前处于**仅前台模式**（例如无障碍后端），会显示提醒——锁屏或未处于游戏前台时无法无人值守操作，建议定时挂机搭配 Shizuku / Root 后台虚拟屏使用。
-- **悬浮球控制层**：基于 `FloatingX` 实现的可拖拽吸边悬浮球，用于在前台模式下随时启动/停止任务、查看运行状态，以及一键进入 **实机校准模式** 抓拍当前游戏画面。
+- **悬浮球与透明悬浮小地图（`FloatingX`）**：提供可拖拽吸边悬浮球用于启停任务与一键进入校准；在 **Shizuku / Root 后台虚拟屏** 运行时（硬守卫 `(shizuku|root) && activeVirtualDisplayId > 0`），还可在主屏 `Display #0` 上开启透明悬浮小地图（支持点击穿透运行 ↔ 快捷编辑切换；无障碍模式下进程级自动隐藏）。
 
 ---
 
@@ -102,7 +106,7 @@ PetitMeow 支持 **三种截屏与触控后端**，可在 **设置 → 运行后
   - **`1080P`**：`1920×1080`，`280 DPI`
 - 新建的后台虚拟屏（`MaaFwVirtualDisplay`）初始没有任何应用画面。使用虚拟屏挂机时，**必须在队列开头勾选 `PetitStartApp`（启动并进入星布谷地）**：它会拉起 `com.miHoYo.Planet` 并自动串联 `PetitStartGame`，跳过白屏/黑屏过场、在检测到登录/验证弹窗时暂停等待手动处理、点击「开始游戏 / 进入游戏」，并**连续 2 帧确认主世界右上 HUD** 后才进入后续任务。
 
-> 完整配对步骤、Root 授权与 Android 14–16 MediaProjection 细节请阅读 [后端配置与降级说明](setup-backends.md)。
+> 完整配对步骤、Root 授权、无障碍建图手动缩放与 Android 14–16 MediaProjection 细节请阅读 [后端配置与降级说明](setup-backends.md)。注意：无障碍前台模式下 **FloatingX 透明悬浮小地图会自动禁用并关闭**，执行建图/更新任务时会提示手动双指缩放到最小地图视角。
 
 ---
 
@@ -160,7 +164,20 @@ PetitMeow 支持 **三种截屏与触控后端**，可在 **设置 → 运行后
   - **Shizuku / Root（含后台虚拟屏）**：左手虚拟摇杆 `(266, 523)`、右手安全视角拖拽 `(660, 290)`（单段限幅 `|dx| ≤ 220, |dy| ≤ 130`，约 `5.0 px/deg`）与跳跃/冲刺可多指并发。
   - **无障碍前端**：自动降级为「单指短步推进 → 停步转视角 → 继续推进」，绝不注入冲突多指。
 
-> **当前版本边界**：`v0.2` 的 `PetitAutoNavigate` 依赖已点亮的屏幕信标（可先在游戏地图点选友邻「寻找」开启追踪）；大地图自动开图点亮、全景图拼接与 `PoseEstimator2D` 闭环定位规划在 `v0.3`。详见 [移动端图标资产与寻路索引](../dev/mobile-asset-and-nav-index.md)。
+### 岛屿全景建图、自动砍树与双模小地图（`mapping` 分组）
+
+自 `v0.3` 核心里程碑（M2/M3）起，新增 **`mapping`（地图与采集）** 分组下的 **3 项全景建图与自动采集任务**（缓存于 `<piRoot>/cache/islands/<island_id>/`）：
+
+| 任务 ID | 中文名称 | 核心能力 |
+| :--- | :--- | :--- |
+| `PetitIslandMapInit` | **初始化岛屿地图** | 最小缩放下 `3×3`–`4×4` 蛇形扫图、`H_rect` 梯形校正与正射全景拼接、岛屿指纹识别、安全射线自动标定；Shizuku/Root 自动双指捏合，无障碍模式提示手动捏合 |
+| `PetitIslandMapUpdate` | **增量更新岛屿地图** | 刚体配准并重采样回旧全景坐标系，内置摇果树 `<= 0.45` 瓦片防退化保护，**100% 保留 `user_overrides.json`** |
+| `PetitAutoWoodcutting` | **自动砍树与摇果** | 读取 `IslandPanoramaCache` + `user_overrides.json`（支持 `include_zones` 白名单 **「仅砍框选区域」** 与 `exclude_zones` 黑名单）、`revision` 零重启热重载、连通分量 2-opt TSP + 加权 A* 规划与 `PoseEstimator2D` 闭环纠偏；每日进度按 **`06:00`（UTC+8）** 自动重置 |
+
+- **应用内交互式地图编辑器（`IslandMapEditorScreen`）**：支持点击排除/恢复/强制包含单棵树、长按改写树种类型、拖拽框选 **白名单 `include_zones`（仅砍框选区域）** 与 **黑名单 `exclude_zones`**、手动新增节点、阻挡格画笔、30 步撤销、重置误报、SAF `.zip` 离线导出/导入，保存时原子递增 `revision++` 供运行中的 Agent 实时热重载。
+- **双模小地图与主屏硬隔离**：除任务页内嵌的紧凑 `LiveMinimapCard` 外，Shizuku / Root 后台虚拟屏运行时可在主屏 `Display #0` 开启 **FloatingX 透明悬浮小地图**（硬守卫 `(shizuku|root) && activeVirtualDisplayId > 0`，`accessibility` 进程级自动隐藏），支持点击穿透运行态 ↔ 快捷编辑态一键切换。
+
+> **当前版本边界**：`IslandPanoramaCache`、`PoseEstimator2D` 与自动砍树摇果已在 `v0.3` M2/M3 落地；传统 `PetitAutoNavigate` 仍追踪已点亮的屏幕信标，存量钓鱼/赶海/捕虫/NPC 寻路向全景定位的迁移计划在 **M4** 完成。详见 [移动端图标资产与寻路索引](../dev/mobile-asset-and-nav-index.md)。
 
 ---
 
@@ -227,6 +244,7 @@ Native Agent 与客户端按以下顺序解析图像模板、锚点配置、模�
   2. **3 秒倒计时**：适合切回游戏打开弹窗、标题页或按住蓄力浮标的画面。
   3. **连拍 5 帧（`300ms` 间隔）**：适合咬钩金光 `bite_icon`、鱼线变红、黄色钳子/捕虫图标、节拍横幅等瞬时状态。
 - **51 个校准槽位**：覆盖 **`18` 个点位（`points`）+ `33` 个识别框（`rois`）**，采用 `MatchHeight` 九宫格安全区换算（基准高度 `refHeight = 720.0`，前台自动读取挖孔 `DisplayCutout` 与手势条 insets，虚拟屏 insets 为 `0,0,0,0`）。支持顶部按分组筛选、双指缩放、拖拽准星/矩形四角，以及直接裁剪保存模板 PNG 到 `overrides/images/`。
+- **单帧四角自动校准（`AutoCornerCalibrator`）**：在空闲主世界抓拍帧上点击 **四角自动校准**，纯离线识别左上手机、右上 HUD、右侧工具列与左下摇杆 4 处地标并弹出 **预览确认对话框**，确认后才写入偏移覆写。
 - **离线 Zip 导出 / 导入**：通过 Android SAF 将整个 `overrides/` 导出为 `.zip` 备份或分享给同机型玩家；导入时强制执行 **zip-slip 路径穿越校验**。
 
 > 全部 51 个槽位的坐标表、默认锚点与首次校准推荐顺序见 [实机校准指南](calibration-guide.md)。
@@ -242,16 +260,16 @@ Native Agent 与客户端按以下顺序解析图像模板、锚点配置、模�
 供 PC 或本机外部 AI 工具（Claude Code、Codex、Cursor 等）直接复用 PetitMeow 的运行后端与虚拟屏：
 
 - **纯本地、零联网**：内置纯 JDK Streamable HTTP 服务，不依赖第三方 HTTP 库，不内置也不调用任何大模型 API。
-- **48 个工具 + 5 个只读资源**（三档独立权限热生效，无需重启端口）：
-  - `READ_ONLY`（**12 个工具**，开启 MCP 后默认放行）：状态、任务列表、选项、手册、备份、脱敏日志、健康检查、锚点等。
-  - `CONFIG_WRITE`（**13 个工具**，默认关闭）：增删改排任务、原子批量修改（自动备份）、锚点覆写、会话热覆盖、自定义礼包码。
-  - `VIRTUAL_DISPLAY_CONTROL`（**23 个工具**，默认关闭）：严格锁定 `MaaFwVirtualDisplay`（`displayId > 0`），**禁止对主屏 `Display #0` 做无人值守触控**；截屏默认 `mask_uid=true` 涂黑右下角 UID。
+- **51 个工具 + 5 个只读资源**（三档独立权限热生效，无需重启端口）：
+  - `READ_ONLY`（**14 个工具**，开启 MCP 后默认放行）：状态、任务列表、选项、手册、备份、脱敏日志、健康检查、锚点，以及缓存岛屿地图查询（`list_cached_islands`、`get_island_map_summary`，省略 `self_player_name`）。
+  - `CONFIG_WRITE`（**14 个工具**，默认关闭）：增删改排任务、原子批量修改（自动备份）、锚点覆写、会话热覆盖、自定义礼包码，以及岛屿地图覆写（`set_map_overrides`，写前备份 `user_overrides.backup.json` 并递增 `revision++` 热重载）。
+  - `VIRTUAL_DISPLAY_CONTROL`（**23 个工具**，默认关闭）：严格锁定 `MaaFwVirtualDisplay`（`displayId > 0`），**禁止对主屏 `Display #0` 做无人值守触控**；截屏默认 `mask_uid=true` 涂黑右下角 UID（底层 `--probe` 支持 7 项离线视觉操作，含 `nav_detect`）。
   - **5 个只读资源**：`petitmeow://status`、`petitmeow://tasks`、`petitmeow://anchors`、`petitmeow://templates`、`petitmeow://manual`。
 - **接入方式**：
   - **`adb forward` 回环隧道（强烈推荐）**：仅监听 `127.0.0.1:18421`，搭配纯 Python 3 标准库 stdio 代理 `scripts/mcp/petitmeow_mcp_proxy.py` 与 `64` 位小写 hex Bearer 令牌使用。
   - **局域网 LAN 直连（需显式 Opt-in）**：开启前弹出风险确认，监听 `0.0.0.0:<port>`（明文 HTTP），**仅限受信任的私有局域网临时使用**，严禁在公共 Wi-Fi 下开启。
 
-> 全部 48 个工具清单与客户端 JSON 配置模板见 [MCP 服务使用指南](mcp-guide.md)。
+> 全部 51 个工具清单与客户端 JSON 配置模板见 [MCP 服务使用指南](mcp-guide.md)。
 
 ### 手机端 BYOK AI 助手（`ai/`，默认关闭）
 
@@ -276,10 +294,12 @@ Native Agent 与客户端按以下顺序解析图像模板、锚点配置、模�
 - **RAII `TouchGuard` 触点保护**：Native Agent 所有按下/滑动/长按触控槽均由 `TouchGuard` 生命周期托管。无论任务正常结束、抛错、超时、温控暂停还是手动急停，析构时必然释放全部活跃触点，防止虚拟摇杆卡死或长按不抬手。
 - **双音量键急停（`300ms`）**：开启辅助服务后，在任务运行期间（`isBusy`）**`300ms` 内同时按下音量上键 + 音量下键**，立即终止当前任务、释放全部触点并弹出提示。
 - **电池温控守卫**（默认阈值可在设置页微调）：
-  - **`≥ 44.0°C`（`throttle`）**：采样帧率减半（`fps_scale = 0.5`）降温。
+  - **`≥ 44.0°C`（`throttle`）**：采样帧率减半（`fps_scale = 0.5`，等咬钩 `9 FPS`、拉线 `13 FPS`）降温。
   - **`≥ 47.0°C`（`pause`）**：立即停止任务、释放触点并推送系统过热通知。
-  - **`≤ 41.5°C`（回滞恢复 `normal`）**：恢复正常采样频率（空闲/对话 `2.5 FPS`、等咬钩 `9 FPS`、拉线 `18 FPS`）。
-- **可选匿名遥测（默认关闭，Opt-in）**：集成 `sentry-android-core`（已禁用 auto-init）。仅在用户于设置页主动开启并同意后，才会匿名上报崩溃堆栈与经 `TelemetryScrubber` 脱敏的失败摘要；强制锁定 `traces_sample_rate = 0.0` 与 **`failure_attachments_sample_rate = 0.0`（零截图、零文件附件）**。
+  - **`≤ 41.5°C`（回滞恢复 `normal`）**：恢复正常采样频率（空闲/对话 `2.5 FPS`、等咬钩 `18 FPS`、拉线 `26 FPS`）。
+- **双 Opt-in 可选匿名遥测（均严格默认关闭）**：集成 `sentry-android-core`（已禁用 auto-init，锁定 `isSendDefaultPii = false`、`isAttachViewHierarchy = false`、`traces_sample_rate = 0.0`），主开关 `telemetryEnabled` 与独立二级开关 `telemetryAttachScreenshots` **均为默认 `false`** 且各自配有独立知情同意弹窗：
+  - 仅开启 **主开关 `telemetryEnabled`** 时：匿名上报崩溃堆栈、经 `TelemetryScrubber` 脱敏的失败摘要与 `run_metrics`（**默认零截图**）。
+  - 仅当用户额外主动开启 **二级开关 `telemetryAttachScreenshots`** 并确认后：失败事件才最多附带 **1 张 `<= 250 KiB` 的 JPEG 截图（`masked_error_snapshot.jpg`）**，上传前强制经 `UidMasker.maskBottomRightUid` 涂黑右下角 UID。
 - **云备份与换机迁移排除**：`backup_rules.xml`（API ≤ 30）与 `data_extraction_rules.xml`（API 31+）已将 `petit_mcp_settings.xml`（MCP Bearer 令牌）、`petit_ai_settings.xml`（BYOK 加密 API Key）与 `unlock/`（录制的解锁手势）同时排除出 Android 云备份与换机数据迁移，敏感凭证永不离开本机。
 - **`interface.json` 外链白名单**：资源包校验脚本（`scripts/build-resource-pack.ps1`）与 CI 强制限制 `interface.json` 中的 `http(s)://` 外链——仅放行顶层 `github` 仓库地址与 `telemetry.sentry.dsn`（标准 HTTPS Sentry / GlitchTip DSN），并校验零附件采样率；其余任何键名或键值出现外链均直接拦截报错。
 
@@ -295,9 +315,14 @@ Native Agent 与客户端按以下顺序解析图像模板、锚点配置、模�
   - 安装 **`universal` 通用包**（文件名不含任何 ABI 标记）时，**只匹配 `universal` 包**，不会自动降级换成单 ABI 包。
   - 详见 [CI / CD 工作流说明](../dev/ci-workflows.md)。
 
-### 诊断日志导出（近 7 天）
+### 诊断日志导出（近 7 天）与运行诊断面板（`RunDiagnosticsSheet`）
 
-- 在设置或日志页点击 **导出日志**，客户端会按 `petitmeow.pi-profile.yaml` 的配置收集 App 运行日志与资源解包目录下的 **`debug/**/*.log`（仅保留近 7 天）** 并打包到你选择的本地位置，全程不自动上传。提交 GitHub Issue 前请确认已隐藏个人账号信息。
+- 每次运行会自动向 `<piRoot>/debug/runs/<run_id>/report.json` 写入本地诊断报告（**最多保留近 30 次运行**，并在日志导出 ZIP 中一并打包）。
+- 打开 **运行诊断面板（`RunDiagnosticsSheet`）** 可按标签查看：
+  - **指标摘要**：FPS（当前 / P50 / P95）、热控档位、步数、目标与匹配分；
+  - **错误与建议**：附上下文排查提示，支持一键 **脱敏复制**；
+  - **UID 涂黑截图画廊**：支持双指缩放查看本次运行保存的错误/调试截帧（右下角 UID 已遮黑）。
+- 在设置或日志页点击 **导出日志**，客户端会按 `petitmeow.pi-profile.yaml` 的配置收集 App 运行日志、运行报告与 **`debug/**/*.log`（仅保留近 7 天）** 并打包到你选择的本地位置，全程不自动上传。提交 GitHub Issue 前请确认已隐藏个人账号信息。
 
 ### `PetitInspectUI` 离线界面快照
 

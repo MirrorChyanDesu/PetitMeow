@@ -6,6 +6,7 @@ import android.app.Application
 import com.aliothmoon.maafw.ai.aiModule
 import com.aliothmoon.maafw.capability.capabilityModule
 import com.aliothmoon.maafw.constant.AppPaths
+import com.aliothmoon.maafw.constant.DefaultDisplayConfig
 import com.aliothmoon.maafw.di.AppCoroutineScope
 import com.aliothmoon.maafw.di.coreModule
 import com.aliothmoon.maafw.di.logModule
@@ -23,11 +24,17 @@ import com.aliothmoon.maafw.log.LogTreeHolder
 import com.aliothmoon.maafw.log.ProcessForensics
 import com.aliothmoon.maafw.mcp.McpServerManager
 import com.aliothmoon.maafw.mcp.mcpModule
+import com.aliothmoon.maafw.overlay.FloatingMinimapController
 import com.aliothmoon.maafw.overlay.OverlayController
 import com.aliothmoon.maafw.overlay.screensaver.ScreenSaverOverlayManager
 import com.aliothmoon.maafw.privileged.PermissionManager
+import com.aliothmoon.maafw.privileged.PrivilegedServicePort
+import com.aliothmoon.maafw.privileged.PrivilegedServiceState
 import com.aliothmoon.maafw.privileged.RemoteServiceManager
+import com.aliothmoon.maafw.privileged.callWithTimeout
+import com.aliothmoon.maafw.runner.PetitAgentEnv
 import com.aliothmoon.maafw.runner.RunSessionLogStore
+import com.aliothmoon.maafw.runner.RunnerPort
 import com.aliothmoon.maafw.schedule.ScheduleAlarmManager
 import com.aliothmoon.maafw.schedule.ScheduleMissedReporter
 import com.aliothmoon.maafw.schedule.ShizukuDownMonitor
@@ -37,10 +44,16 @@ import com.aliothmoon.maafw.telemetry.TelemetryController
 import com.aliothmoon.maafw.ui.SessionMessagePresenter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.time.Duration.Companion.seconds
 import org.koin.android.ext.android.inject
 import org.koin.android.ext.koin.androidContext
 import org.koin.android.ext.koin.androidLogger
@@ -130,5 +143,40 @@ class MaaFwApp : Application() {
         koin.get<ProcessForensics>().start(koin.get(named<AppCoroutineScope>()))
         // 外部 MCP 控制桥默认关闭，setup() 仅订阅设置变更，未开启时不监听端口也不起 FGS
         koin.get<McpServerManager>().setup()
+        // 进程级守护透明小地图浮窗隔离：切回无障碍或虚拟屏停止时（即使 Activity 在后台）立即撤窗
+        observeFloatingMinimapIsolation(koin)
+    }
+
+    private fun observeFloatingMinimapIsolation(koin: Koin) {
+        val floatingMinimap = koin.get<FloatingMinimapController>()
+        val servicePort = koin.get<PrivilegedServicePort>()
+        val runnerPort = koin.get<RunnerPort>()
+        val appScope = koin.get<CoroutineScope>(named<AppCoroutineScope>())
+        appScope.launch {
+            floatingMinimap.isShowing.collectLatest { showing ->
+                if (!showing) return@collectLatest
+                combine(
+                    settings.startupBackend,
+                    servicePort.serviceState,
+                    runnerPort.state,
+                ) { backend, svcState, _ -> backend to svcState }
+                    .collectLatest { (backend, svcState) ->
+                        val mode = PetitAgentEnv.backendModeValue(backend)
+                        while (currentCoroutineContext().isActive && floatingMinimap.isShowing.value) {
+                            val vdId = if (svcState == PrivilegedServiceState.Connected) {
+                                servicePort.callWithTimeout(2.seconds) { it.virtualDisplayId }
+                                    ?: DefaultDisplayConfig.DISPLAY_NONE
+                            } else {
+                                DefaultDisplayConfig.DISPLAY_NONE
+                            }
+                            withContext(Dispatchers.Main) {
+                                floatingMinimap.enforceIsolation(mode, vdId)
+                            }
+                            if (!floatingMinimap.isShowing.value) break
+                            delay(1_500L)
+                        }
+                    }
+            }
+        }
     }
 }

@@ -48,6 +48,10 @@ class RunLogGroup<out T : RunLogLine>(
 
     val warnings: Int = lines.count { it.kind == RunLogKind.Warning }
 
+    val errors: Int = lines.count { it.kind == RunLogKind.Error }
+
+    val hasFailure: Boolean = end?.task?.edge == RunLogTaskEdge.Failed || errors > 0
+
     /** 起止都在窗口里才有；中途接上的、还在跑的不算 */
     val elapsedMillis: Long? =
         if (start != null && end != null) (end.atMillis - start.atMillis).coerceAtLeast(0) else null

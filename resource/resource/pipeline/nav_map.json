@@ -1,0 +1,61 @@
+{
+  "PetitIslandMapInit": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "PetitIslandMapInit",
+    "custom_action_param": {
+      "grid_cols": 3,
+      "grid_rows": 3,
+      "overlap_ratio": 0.35,
+      "top_inset_ratio": 0.0,
+      "tile_size_px": 32.0,
+      "preserve_overrides": true,
+      "run_auto_calibration": true,
+      "assume_min_zoom": false,
+      "manual_zoom_grace_s": 8,
+      "pinch_steps": 6,
+      "fallback_island_name": "island"
+    },
+    "timeout": 600000
+  },
+  "PetitIslandMapUpdate": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "PetitIslandMapUpdate",
+    "custom_action_param": {
+      "island_id": "",
+      "grid_cols": 3,
+      "grid_rows": 3,
+      "overlap_ratio": 0.35,
+      "top_inset_ratio": 0.0,
+      "tile_size_px": 32.0,
+      "fruit_match_radius_tiles": 0.45,
+      "assume_min_zoom": false,
+      "manual_zoom_grace_s": 8,
+      "pinch_steps": 6
+    },
+    "timeout": 600000
+  },
+  "PetitAutoWoodcutting": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "PetitAutoWoodcutting",
+    "custom_action_param": {
+      "island_id": "",
+      "species_mode": "all",
+      "max_trees": 0,
+      "hits_per_tree": 3,
+      "targets_per_reprobe": 7,
+      "sigma_reprobe_thresh": 1.6,
+      "auto_init_if_missing": true,
+      "auto_update_on_low_ncc": false,
+      "auto_eat": true,
+      "reset_daily_progress": false,
+      "assume_min_zoom": false,
+      "manual_zoom_grace_s": 8,
+      "nav_timeout_per_tree_s": 45,
+      "max_total_minutes": 60
+    },
+    "timeout": 21600000
+  }
+}

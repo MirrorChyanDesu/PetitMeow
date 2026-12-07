@@ -5,6 +5,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -84,6 +86,7 @@ internal fun RunLogPanel(
     onExport: () -> Unit,
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenDiagnostics: (() -> Unit)? = null,
 ) {
     var essentialOnly by rememberSaveable { mutableStateOf(true) }
     val snapshot = entries()
@@ -98,7 +101,9 @@ internal fun RunLogPanel(
         verticalArrangement = Arrangement.spacedBy(MaaDesignTokens.Spacing.xs),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(MaaDesignTokens.Spacing.xs),
         ) {
@@ -116,8 +121,17 @@ internal fun RunLogPanel(
                 text = pluralStringResource(R.plurals.run_log_count, visible.size, visible.size),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.padding(horizontal = MaaDesignTokens.Spacing.xs),
             )
+            if (onOpenDiagnostics != null) {
+                val hasErrors = snapshot.progress.any { it.kind == com.aliothmoon.maafw.runner.RunLogKind.Error }
+                LogToolbarAction(
+                    label = stringResource(R.string.run_log_diagnose),
+                    enabled = true,
+                    isAlert = hasErrors,
+                    onClick = onOpenDiagnostics,
+                )
+            }
             LogToolbarAction(stringResource(R.string.run_log_export), enabled = true, onClick = onExport)
             LogToolbarAction(
                 stringResource(R.string.run_log_clear),
@@ -274,16 +288,22 @@ private fun ScrollToBottomButton(visible: Boolean, onClick: () -> Unit, modifier
  * 和任务列表顶上的间距对不齐
  */
 @Composable
-private fun LogToolbarAction(label: String, enabled: Boolean, onClick: () -> Unit) {
+private fun LogToolbarAction(
+    label: String,
+    enabled: Boolean,
+    isAlert: Boolean = false,
+    onClick: () -> Unit,
+) {
     Text(
         text = label,
         style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-        color = MaterialTheme.colorScheme.primary,
+        color = if (isAlert) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+        maxLines = 1,
         modifier = Modifier
             .clip(RoundedCornerShape(MaaTheme.style.radii.button))
             .alpha(if (enabled) 1f else 0.5f)
             .maaClickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = MaaDesignTokens.Spacing.md, vertical = MaaDesignTokens.Spacing.sm),
+            .padding(horizontal = MaaDesignTokens.Spacing.sm, vertical = MaaDesignTokens.Spacing.sm),
     )
 }
 

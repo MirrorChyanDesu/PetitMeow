@@ -63,4 +63,7 @@ object Routes {
 
     /** 独立 BYOK AI 助手工作台（对话 / 日志诊断 / 公告提码） */
     const val AI_ASSISTANT = "ai_assistant"
+
+    /** 岛屿缓存地图交互编辑器（白名单/黑名单框选、点选树、障碍笔刷、离线 zip 导入导出） */
+    const val ISLAND_MAP_EDITOR = "island_map_editor"
 }

@@ -20,7 +20,9 @@ import kotlinx.serialization.json.contentOrNull
  * 有状态：资源多路径加载与 agent 洪泛都要靠前后文去重，所以按轮持有，
  * 每轮开始前调 [reset]
  */
-class RunLogComposer {
+class RunLogComposer(
+    private val onMetric: ((ParsedMetricPayload) -> Unit)? = LiveRunMetricsBus::recordMetric,
+) {
 
     private var lastKind: RunLogKind? = null
     private var lastText: UiText? = null
@@ -112,8 +114,13 @@ class RunLogComposer {
      * 阈值永远踩不到，抑制器等于关掉了。两条流合起来算：刷屏就是刷屏，不分从哪条管道出来
      */
     private fun agentEntry(event: RunnerEvent.AgentOutput, atMillis: Long): Composed? {
-        // 原生 agent 结构化进度行（@@PETIT:INFO|OK|WARN|ERR@@）直接进进度档并按主题分级上色，不进原始日志洪泛滑窗
+        // 原生 agent 结构化进度行（@@PETIT:INFO|OK|WARN|ERR@@）与指标行（@@PETIT:METRIC@@）
+        // 指标行仅更新实时遥测快照，不刷入用户日志行也不计入原始日志洪泛滑窗
         if (!event.fromStderr) {
+            if (isPetitMetricLine(event.line)) {
+                parsePetitMetricLine(event.line)?.let { payload -> onMetric?.invoke(payload) }
+                return null
+            }
             parseStructuredAgentLine(event.line)?.let { parsed ->
                 return Composed(parsed.kind, uiTextFromProject(parsed.text))
             }

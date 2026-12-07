@@ -26,16 +26,20 @@ internal class RunTracer(
     private val clock: () -> Long = System::currentTimeMillis,
     private val onTaskFailure: (TaskFailure) -> Unit = {},
     private val onBreadcrumb: (Breadcrumb) -> Unit = {},
+    private val resolveTaskGroup: (String) -> String = { "" },
+    private val metricsProvider: () -> RunTelemetryMetrics? = { null },
 ) {
 
     private class TaskTrace(
         val index: Int,
         val name: String,
+        val group: String,
         val span: ISpan,
         val startedAt: Long,
         val options: Map<String, String>,
     ) {
         var taskId: Long? = null
+        var stepCount = 0
         var tracedNodes = 0
         var failedNodes = 0
         var rootFailure: FailureSignal? = null
@@ -91,12 +95,14 @@ internal class RunTracer(
         val runtimeTask = trace.plan?.tasks?.getOrNull(progress.completed)
             ?.takeIf { it.taskName == progress.taskName }
         val options = runtimeTask?.telemetryOptions.orEmpty()
+        val group = resolveTaskGroup(progress.taskName)
         val span = trace.transaction.startChild(TASK_OP, progress.taskName).apply {
             setData("run_id", trace.executionId)
             setData("task", progress.taskName)
+            if (group.isNotBlank()) setData("task_group", group)
             options.forEach { (key, value) -> setData("option.$key", value) }
         }
-        trace.task = TaskTrace(progress.completed, progress.taskName, span, clock(), options)
+        trace.task = TaskTrace(progress.completed, progress.taskName, group, span, clock(), options)
         emitBreadcrumb(
             category = "maa.task",
             level = SentryLevel.INFO,
@@ -131,19 +137,29 @@ internal class RunTracer(
         }
     }
 
-    private fun failureOf(trace: RunTrace, task: TaskTrace) = TaskFailure(
-        runId = trace.executionId,
-        task = task.name,
-        taskId = task.taskId,
-        startedAtMs = task.startedAt,
-        durationMs = (clock() - task.startedAt).coerceAtLeast(0L),
-        failedNodes = task.failedNodes,
-        root = task.rootFailure,
-        terminal = task.terminalFailure.takeIf { it != task.rootFailure },
-        options = task.options,
-        tags = trace.tags,
-        span = task.span,
-    )
+    private fun failureOf(trace: RunTrace, task: TaskTrace): TaskFailure {
+        val baseMetrics = metricsProvider()
+        val enrichedMetrics = baseMetrics?.copy(
+            taskGroup = baseMetrics.taskGroup.ifBlank { task.group },
+            stepCount = maxOf(baseMetrics.stepCount, task.stepCount),
+        )
+        return TaskFailure(
+            runId = trace.executionId,
+            task = task.name,
+            taskId = task.taskId,
+            startedAtMs = task.startedAt,
+            durationMs = (clock() - task.startedAt).coerceAtLeast(0L),
+            failedNodes = task.failedNodes,
+            root = task.rootFailure,
+            terminal = task.terminalFailure.takeIf { it != task.rootFailure },
+            options = task.options,
+            tags = trace.tags,
+            span = task.span,
+            stepCount = task.stepCount,
+            taskGroup = task.group,
+            metrics = enrichedMetrics,
+        )
+    }
 
     private fun onCallback(executionId: String, message: String, details: String, trace: Boolean?) {
         val traced = trace ?: (message == MaaMsg.NODE_PIPELINE_NODE_FAILED)
@@ -166,6 +182,7 @@ internal class RunTracer(
             return
         }
         if (message == MaaMsg.NODE_PIPELINE_NODE_STARTING && nodeId != null) {
+            task.stepCount++
             run.lastSteps[taskId] = nodeId to clock()
         }
         if (traced) recordNode(run, task, message, taskId, nodeId, detail)

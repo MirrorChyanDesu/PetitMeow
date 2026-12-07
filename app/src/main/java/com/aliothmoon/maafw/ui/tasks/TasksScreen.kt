@@ -4,11 +4,14 @@ import androidx.compose.runtime.LaunchedEffect
 import com.aliothmoon.maafw.settings.search.SettingLocation
 import com.aliothmoon.maafw.ui.settings.search.pendingSearchLocation
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import android.graphics.Rect
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,12 +19,22 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material.icons.outlined.OpenInFull
+import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,8 +48,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import com.aliothmoon.maafw.R
+import com.aliothmoon.maafw.constant.DefaultDisplayConfig
 import com.aliothmoon.maafw.domain.RunMode
+import com.aliothmoon.maafw.map.IslandMapUiState
+import com.aliothmoon.maafw.map.LiveMinimapCard
+import com.aliothmoon.maafw.overlay.FloatingMinimapController
 import com.aliothmoon.maafw.project.ProjectState
 import com.aliothmoon.maafw.runner.DisplayResolution
 import com.aliothmoon.maafw.runner.RunLogSnapshot
@@ -76,6 +96,12 @@ fun TasksScreen(
     onEnterFullscreen: () -> Unit,
     onExportLogs: () -> Unit,
     onIntent: (SessionIntent) -> Unit,
+    islandMapState: IslandMapUiState = IslandMapUiState(),
+    backendMode: String = "",
+    activeVirtualDisplayId: Int = DefaultDisplayConfig.DISPLAY_NONE,
+    isFloatingMinimapActive: Boolean = false,
+    onOpenMapEditor: () -> Unit = {},
+    onToggleFloatingMinimap: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Crossfade(
@@ -118,6 +144,12 @@ fun TasksScreen(
                 onEnterFullscreen = onEnterFullscreen,
                 onExportLogs = onExportLogs,
                 onIntent = onIntent,
+                islandMapState = islandMapState,
+                backendMode = backendMode,
+                activeVirtualDisplayId = activeVirtualDisplayId,
+                isFloatingMinimapActive = isFloatingMinimapActive,
+                onOpenMapEditor = onOpenMapEditor,
+                onToggleFloatingMinimap = onToggleFloatingMinimap,
             )
         }
     }
@@ -136,9 +168,16 @@ private fun TasksContent(
     onEnterFullscreen: () -> Unit,
     onExportLogs: () -> Unit,
     onIntent: (SessionIntent) -> Unit,
+    islandMapState: IslandMapUiState,
+    backendMode: String,
+    activeVirtualDisplayId: Int,
+    isFloatingMinimapActive: Boolean,
+    onOpenMapEditor: () -> Unit,
+    onToggleFloatingMinimap: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var showQuickOptions by rememberSaveable { mutableStateOf(false) }
+    var minimapExpanded by rememberSaveable { mutableStateOf(false) }
     // 设置搜索点中的是快捷面板里的项：面板是本页的局部状态，只能由本页自己打开
     val searchLocation = pendingSearchLocation()
     LaunchedEffect(searchLocation) {
@@ -223,6 +262,18 @@ private fun TasksContent(
                         // 小窗里这张卡缩成了巴掌大，别拿它的坐标覆盖 sourceRectHint
                         onBoundsChanged = { if (!pipActive) previewBounds.value = it },
                     )
+                    if (!pipActive) {
+                        CompactMinimapShortcut(
+                            state = islandMapState,
+                            backendMode = backendMode,
+                            activeVirtualDisplayId = activeVirtualDisplayId,
+                            isFloatingActive = isFloatingMinimapActive,
+                            expanded = minimapExpanded,
+                            onToggleExpanded = { minimapExpanded = !minimapExpanded },
+                            onOpenEditor = onOpenMapEditor,
+                            onToggleFloating = onToggleFloatingMinimap,
+                        )
+                    }
                     TaskWorkspace(
                         state = state,
                         runLog = runLog,
@@ -231,6 +282,7 @@ private fun TasksContent(
                         onIntent = onIntent,
                         showLogToggle = true,
                         backEnabled = backEnabled,
+                        onOpenMapEditor = onOpenMapEditor,
                         modifier = Modifier.weight(7f),
                     )
                 }
@@ -250,6 +302,133 @@ private fun TasksContent(
                 state = state,
                 onIntent = onIntent,
                 onDismiss = { showQuickOptions = false },
+            )
+        }
+    }
+}
+
+/** 默认收起成单行快捷条以避免挤压小屏任务列表；点击可就地展开 [LiveMinimapCard] 实时预览 */
+@Composable
+private fun CompactMinimapShortcut(
+    state: IslandMapUiState,
+    backendMode: String,
+    activeVirtualDisplayId: Int,
+    isFloatingActive: Boolean,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    onOpenEditor: () -> Unit,
+    onToggleFloating: (Boolean) -> Unit,
+) {
+    val canFloat = FloatingMinimapController.canEnableFloatingMinimap(backendMode, activeVirtualDisplayId)
+    Column(verticalArrangement = Arrangement.spacedBy(MaaDesignTokens.Spacing.xs)) {
+        Surface(
+            onClick = onToggleExpanded,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(MaaDesignTokens.CornerRadius.card),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(MaaDesignTokens.Separator.thickness, MaterialTheme.colorScheme.outline),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = MaaDesignTokens.Spacing.md, vertical = MaaDesignTokens.Spacing.xs),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(MaaDesignTokens.Spacing.xs),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Map,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(MaaDesignTokens.IconSize.sm),
+                )
+                Text(
+                    text = state.meta?.displayName?.ifBlank { state.meta.islandId }
+                        ?: stringResource(R.string.map_live_card_title),
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (state.meta != null) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.map_active_counter,
+                                state.evaluated.activeIds.size,
+                                state.evaluated.totalTrees,
+                            ),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+                Surface(
+                    onClick = { onToggleFloating(!isFloatingActive) },
+                    enabled = canFloat,
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (isFloatingActive && canFloat) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val contentColor = when {
+                            isFloatingActive && canFloat -> MaterialTheme.colorScheme.onPrimary
+                            canFloat -> MaterialTheme.colorScheme.onSurfaceVariant
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        }
+                        Icon(
+                            imageVector = if (canFloat) Icons.Outlined.PictureInPictureAlt else Icons.Outlined.Lock,
+                            contentDescription = null,
+                            tint = contentColor,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(
+                                if (isFloatingActive && canFloat) R.string.map_floating_on else R.string.map_floating_off,
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = contentColor,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                IconButton(onClick = onOpenEditor, modifier = Modifier.size(30.dp)) {
+                    Icon(
+                        imageVector = Icons.Outlined.OpenInFull,
+                        contentDescription = stringResource(R.string.map_action_open_editor),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                    contentDescription = stringResource(
+                        if (expanded) R.string.tasks_group_collapse else R.string.tasks_group_expand,
+                    ),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+        AnimatedVisibility(visible = expanded) {
+            LiveMinimapCard(
+                state = state,
+                backendMode = backendMode,
+                activeVirtualDisplayId = activeVirtualDisplayId,
+                isFloatingActive = isFloatingActive,
+                onOpenEditor = onOpenEditor,
+                onToggleFloating = onToggleFloating,
+                mapHeight = 132.dp,
             )
         }
     }

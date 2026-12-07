@@ -141,23 +141,20 @@ Run these verification checks before opening a PR or cutting a release (matching
 # 1. Bilingual i18n parity & Chinese literal allowlist check
 python scripts/check_i18n_strings.py
 
-# 2. CI preview versioning unit tests
-python -m unittest scripts/test_ci_preview_version.py
+# 2. Python unit tests (CI preview versioning, local MCP stdio proxy, offline vision benchmark)
+python -m unittest scripts/test_ci_preview_version.py scripts/mcp/test_petitmeow_mcp_proxy.py scripts/test_vision_benchmark.py
 
-# 3. Local MCP stdio proxy unit tests (loopback mock server)
-python -m unittest scripts/mcp/test_petitmeow_mcp_proxy.py
-
-# 4. Resource pack manifest, model SHA-256, interface.json URL allowlist, forbidden keycap & 3-copy license checks
+# 3. Resource pack manifest, model SHA-256, interface.json URL allowlist, forbidden keycap & 3-copy license checks
 pwsh -NoProfile -File scripts/build-resource-pack.ps1 -VerifyOnly
 pwsh -NoProfile -File scripts/build-resource-pack.ps1 -NoModels -VerifyOnly
 
-# 5. C++20 host library build & ctest (uses PETIT_REPO_RESOURCE_DIR; no hardcoded paths)
+# 4. C++20 host library build & ctest (uses PETIT_REPO_RESOURCE_DIR; no hardcoded paths)
 pwsh -NoProfile -File scripts/build-agent.ps1 -HostOnly
 
-# 6. Android JVM unit tests
+# 5. Android JVM unit tests
 .\gradlew.bat :app:testDebugUnitTest -Pbuild.debugAbi=arm64-v8a
 
-# 7. Release R8 keep verification (also wired via finalizedBy on :app:assembleRelease)
+# 6. Release R8 keep verification (also wired via finalizedBy on :app:assembleRelease)
 .\gradlew.bat :app:verifyReleaseR8Keeps -Pbuild.releaseAbi=arm64-v8a
 ```
 
@@ -187,7 +184,7 @@ Workflows live under `.github/workflows/` (see [docs/en/dev/ci-workflows.md](doc
 - **Key Android / Gradle Dependencies** (pinned in `gradle/libs.versions.toml`):
   - Compose BOM `2026.05.01`, Koin `4.2.1`, OkHttp `5.1.0`, JNA `5.18.1`
   - Shizuku `13.1.5`, `libsu` `6.0.0`
-  - `sentry-android-core` `8.58.0` (`MIT`, default-off opt-in, `auto-init` disabled in `AndroidManifest.xml`)
+  - `sentry-android-core` `8.58.0` (`MIT`, dual default-off opt-in: both `telemetryEnabled` and secondary `telemetryAttachScreenshots` default to `false`; `auto-init` disabled in `AndroidManifest.xml`, `isSendDefaultPii=false`, `isAttachViewHierarchy=false`)
 
 ### Model & Data Checksums (`resource/manifest.json`)
 
@@ -222,15 +219,15 @@ When editing `LICENSE` or `THIRD_PARTY_NOTICES.md`, **all 3 copies must remain b
 ## Development & Debugging
 
 - Module boundaries, AIDL frame channels, 3-layer resource resolution, and key components: [docs/en/dev/architecture.md](docs/en/dev/architecture.md).
-- Local MCP Server (48 tools + 5 resources) & PC stdio proxy: [docs/en/user/mcp-guide.md](docs/en/user/mcp-guide.md).
-- Full 18-point + 33-ROI calibration slot reference: [docs/en/user/calibration-guide.md](docs/en/user/calibration-guide.md).
-- Offline `libpetit_agent.so --probe` supports 6 vision probe operations for rapid regression testing without live runs.
+- Local MCP Server (51 tools + 5 resources) & PC stdio proxy: [docs/en/user/mcp-guide.md](docs/en/user/mcp-guide.md).
+- Full 18-point + 33-ROI calibration slot reference & 1-frame 4-corner auto-calibration: [docs/en/user/calibration-guide.md](docs/en/user/calibration-guide.md).
+- Offline `libpetit_agent.so --probe` supports **7** vision probe operations (including `nav_detect`) for rapid regression testing without live runs; pair it with `scripts/vision_benchmark.py` (schema in `scripts/vision_benchmark.schema.json`) to run local dataset regressions with a **`0 FP` hard gate**.
 
 ## Source Scope & Licensing
 
 Main source layout:
 
 - **Gradle modules**: `:app`, six internal helper modules under `modules/` (`:hidden-api`, `:annotation-api`, `:ksp-processor`, `:semi-icons`, `:macrobenchmark`, `:testapp`), plus convention plugins under `build-logic/`.
-- **Core directories**: `agent/` (C++20 Native Agent & host tests), `resource/` (MAA PI V2 resource root), `scripts/` (build, verification & versioning scripts plus `scripts/mcp/` Python MCP stdio proxy & tests), `ai/` (MCP agent skill definitions), `docs/` (categorized `zh/{user,dev}` & `en/{user,dev}` bilingual docs with `docs/README.md` index), `licenses/` (upstream license texts), `.github/` (CI/CD workflows & bilingual Issue/PR templates), and root build profile `petitmeow.pi-profile.yaml`.
+- **Core directories**: `agent/` (C++20 Native Agent, NEON vision hot path, `nav/` island panorama/pose/A*/TSP modules & host tests), `resource/` (MAA PI V2 resource root: 28 tasks / 6 groups / 6 presets / 120 options / 9 pipeline JSONs), `scripts/` (build, verification, versioning & offline vision benchmark `vision_benchmark.py` plus `scripts/mcp/` Python MCP stdio proxy & tests), `ai/` (MCP agent skill definitions), `docs/` (categorized `zh/{user,dev}` & `en/{user,dev}` bilingual docs with `docs/README.md` index), `licenses/` (upstream license texts), `.github/` (CI/CD workflows & bilingual Issue/PR templates), and root build profile `petitmeow.pi-profile.yaml`.
 
 This project's source code is licensed under **[AGPL-3.0-only](LICENSE)**. Third-party dependencies, OCR models, and templates remain under their respective licenses as recorded in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [licenses/](licenses/).

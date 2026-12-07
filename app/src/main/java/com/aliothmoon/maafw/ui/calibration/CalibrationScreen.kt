@@ -1,6 +1,8 @@
 package com.aliothmoon.maafw.ui.calibration
 
 import com.aliothmoon.maafw.calibration.Anchor
+import com.aliothmoon.maafw.calibration.AutoCalibrationResult
+import com.aliothmoon.maafw.calibration.AutoCornerCalibrator
 import com.aliothmoon.maafw.calibration.CalibrationCatalog
 import com.aliothmoon.maafw.calibration.CalibrationProfile
 import com.aliothmoon.maafw.calibration.CalibrationStorage
@@ -36,8 +38,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.CenterFocusWeak
 import androidx.compose.material.icons.outlined.ContentCut
@@ -83,8 +87,11 @@ import com.aliothmoon.maafw.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * 全屏横屏实机框选 / 采图校准界面。
@@ -124,6 +131,8 @@ fun CalibrationScreen(
     var resetZoomToken by remember { mutableIntStateOf(0) }
     var countdownSeconds by remember { mutableIntStateOf(0) }
     var busyCapturing by remember { mutableStateOf(false) }
+    var busyAutoCal by remember { mutableStateOf(false) }
+    var autoCalPreview by remember { mutableStateOf<AutoCalibrationResult?>(null) }
     var cropDialogVisible by remember { mutableStateOf(false) }
     var cropRelPath by remember { mutableStateOf("") }
 
@@ -411,6 +420,62 @@ fun CalibrationScreen(
                             }
                         }
 
+                        // 一键四角 HUD 自动校准：拷贝当前冻结帧防切帧/销毁竞态，预览确认后再应用并保存
+                        MaaOutlinedButton(
+                            onClick = {
+                                val bmp = activeBitmap ?: return@MaaOutlinedButton
+                                if (busyAutoCal || busyCapturing || bmp.isRecycled) return@MaaOutlinedButton
+                                busyAutoCal = true
+                                scope.launch {
+                                    try {
+                                        val snapshot = runCatching {
+                                            bmp.copy(Bitmap.Config.ARGB_8888, false)
+                                        }.getOrNull()
+                                        val analyzed = withContext(Dispatchers.Default) {
+                                            if (snapshot == null) {
+                                                Result.failure(IllegalStateException("Failed to snapshot active frame"))
+                                            } else {
+                                                try {
+                                                    val baseline = loadBaselineProfileForAutoCal(piRoot, profile)
+                                                    runCatching {
+                                                        AutoCornerCalibrator.analyzeFrame(
+                                                            width = snapshot.width,
+                                                            height = snapshot.height,
+                                                            bitmap = snapshot,
+                                                            baseProfile = baseline,
+                                                        )
+                                                    }
+                                                } finally {
+                                                    snapshot.recycle()
+                                                }
+                                            }
+                                        }
+                                        analyzed.fold(
+                                            onSuccess = { autoCalPreview = it },
+                                            onFailure = { e ->
+                                                onMessage(context.getString(R.string.cal_msg_error, e.message.orEmpty()))
+                                            },
+                                        )
+                                    } finally {
+                                        busyAutoCal = false
+                                    }
+                                }
+                            },
+                            enabled = activeBitmap != null && !busyCapturing && !busyAutoCal,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(
+                                    if (busyAutoCal) R.string.cal_auto_running else R.string.cal_auto_button,
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+
                         // 安全区开关
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -651,4 +716,134 @@ fun CalibrationScreen(
             },
         )
     }
+
+    autoCalPreview?.let { preview ->
+        val confidencePct = (preview.confidence * 100.0).roundToInt().coerceIn(0, 100)
+        val scaleText = String.format(Locale.ROOT, "%.4f", preview.uiScale)
+        val residualText = String.format(Locale.ROOT, "%.2f", preview.rmsResidualPx)
+        val lowConfidence = preview.landmarks.size < 2 || preview.confidence < 0.5
+        AlertDialog(
+            onDismissRequest = { autoCalPreview = null },
+            title = { Text(stringResource(R.string.cal_auto_dialog_title)) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.cal_auto_dialog_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    HorizontalDivider()
+                    Text(
+                        text = stringResource(R.string.cal_auto_metric_scale, scaleText),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.cal_auto_metric_insets,
+                            preview.insetLeftPx,
+                            preview.insetRightPx,
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.cal_auto_metric_confidence,
+                            confidencePct,
+                            preview.landmarks.size,
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = stringResource(R.string.cal_auto_metric_residual, residualText),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    if (preview.residualsPx.isNotEmpty()) {
+                        val detail = preview.residualsPx.entries.joinToString(" · ") { (slot, err) ->
+                            String.format(Locale.ROOT, "%s: %.2f px", slot, err)
+                        }
+                        Text(
+                            text = detail,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (lowConfidence) {
+                        Text(
+                            text = stringResource(R.string.cal_auto_low_confidence),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        autoCalPreview = null
+                        // AutoCornerCalibrator 已将安全边距反算进零 inset MatchHeight 偏移，关闭额外安全区防双重偏移
+                        useSafeInsets = false
+                        profile = preview.profile
+                        scope.launch {
+                            val saved = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    CalibrationStorage.saveProfile(
+                                        piRoot,
+                                        preview.frameWidth,
+                                        preview.frameHeight,
+                                        preview.profile,
+                                    )
+                                }
+                            }
+                            saved.fold(
+                                onSuccess = { f ->
+                                    onMessage(context.getString(R.string.cal_auto_msg_applied, f.name))
+                                },
+                                onFailure = { e ->
+                                    onMessage(context.getString(R.string.cal_msg_error, e.message.orEmpty()))
+                                },
+                            )
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.cal_auto_apply_save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { autoCalPreview = null }) {
+                    Text(stringResource(R.string.dialog_cancel))
+                }
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalSerializationApi::class)
+private val autoCalBaselineJson = Json {
+    ignoreUnknownKeys = true
+    allowComments = true
+    allowTrailingComma = true
+}
+
+/** 优先读取原始 1280x720 `default_anchors.json` 作为重投影基线，保证重复执行四角自动校准幂等不叠加偏移 */
+private fun loadBaselineProfileForAutoCal(
+    piRoot: File,
+    fallback: CalibrationProfile,
+): CalibrationProfile {
+    val preset = File(piRoot, "resource/presets/default_anchors.json")
+    if (preset.isFile) {
+        val parsed = runCatching {
+            autoCalBaselineJson.decodeFromString(
+                CalibrationProfile.serializer(),
+                preset.readText(Charsets.UTF_8),
+            )
+        }.getOrNull()
+        if (parsed != null && (parsed.points.isNotEmpty() || parsed.rois.isNotEmpty())) {
+            return parsed
+        }
+    }
+    return fallback
 }

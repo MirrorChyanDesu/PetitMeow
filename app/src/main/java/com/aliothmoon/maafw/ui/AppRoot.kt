@@ -1,5 +1,6 @@
 package com.aliothmoon.maafw.ui
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import timber.log.Timber
@@ -9,6 +10,8 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -94,15 +97,25 @@ import androidx.navigation.navArgument
 import com.aliothmoon.maafw.R
 import com.aliothmoon.maafw.ai.AiAssistantScreen
 import com.aliothmoon.maafw.ai.AiSettingsScreen
+import com.aliothmoon.maafw.constant.DefaultDisplayConfig
+import com.aliothmoon.maafw.di.FloatingMinimapNavigator
 import com.aliothmoon.maafw.domain.Diagnostic
 import com.aliothmoon.maafw.domain.RemoteBackend
 import com.aliothmoon.maafw.domain.ThemeMode
 import com.aliothmoon.maafw.i18n.asString
 import com.aliothmoon.maafw.i18n.resolve
+import com.aliothmoon.maafw.map.IslandMapEditorScreen
+import com.aliothmoon.maafw.map.IslandMapViewModel
 import com.aliothmoon.maafw.mcp.McpSettingsScreen
+import com.aliothmoon.maafw.overlay.FloatingMinimapController
 import com.aliothmoon.maafw.overlay.OverlayController
 import com.aliothmoon.maafw.overlay.screensaver.ScreenSaverOverlayManager
+import com.aliothmoon.maafw.privileged.PrivilegedServicePort
 import com.aliothmoon.maafw.privileged.ShizukuInstallHelper
+import com.aliothmoon.maafw.privileged.callWithTimeout
+import com.aliothmoon.maafw.project.ProjectState
+import com.aliothmoon.maafw.runner.PetitAgentEnv
+import com.aliothmoon.maafw.runner.isBusy
 import com.aliothmoon.maafw.MaaDispatchers
 import com.aliothmoon.maafw.privileged.SystemPermission
 import com.aliothmoon.maafw.schedule.AutoStartHelper
@@ -156,8 +169,12 @@ import com.aliothmoon.maafw.ui.tasks.TasksScreen
 import com.aliothmoon.maafw.ui.tasks.rememberMovablePreview
 import com.aliothmoon.maafw.util.Misc
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration.Companion.seconds
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 
@@ -217,7 +234,11 @@ fun AppRoot(
     viewModel: SessionViewModel = koinInject(),
     scheduleViewModel: ScheduleViewModel = koinViewModel(),
     settingsViewModel: SettingsViewModel = koinViewModel(),
+    islandMapViewModel: IslandMapViewModel = koinViewModel(),
     overlayController: OverlayController = koinInject(),
+    floatingMinimapController: FloatingMinimapController = koinInject(),
+    floatingMinimapNavigator: FloatingMinimapNavigator = koinInject(),
+    servicePort: PrivilegedServicePort = koinInject(),
     screenSaverManager: ScreenSaverOverlayManager = koinInject(),
     searchNavigator: SettingSearchNavigator = koinInject(),
     wallpaperStore: WallpaperStore = koinInject(),
@@ -225,6 +246,8 @@ fun AppRoot(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val scheduleState by scheduleViewModel.uiState.collectAsStateWithLifecycle()
     val settingsState by settingsViewModel.uiState.collectAsStateWithLifecycle()
+    val islandMapState by islandMapViewModel.uiState.collectAsStateWithLifecycle()
+    val isFloatingMinimapActive by floatingMinimapController.isShowing.collectAsStateWithLifecycle()
     // 触点与运行日志各自单独一条流，不并进 SessionUiState（见 SessionViewModel）
     // 刻意不用 by 解构：在这一层读就等于让整棵树跟着触摸与日志频率重组，
     // 往下传取值函数，读推迟到真正显示它们的叶子
@@ -337,9 +360,157 @@ fun AppRoot(
         }
 
         val context = LocalContext.current
+        val backendMode = PetitAgentEnv.backendModeValue(state.remoteAccess.configuredBackend)
+        var activeVirtualDisplayId by remember { mutableIntStateOf(DefaultDisplayConfig.DISPLAY_NONE) }
+        val isMapUiVisible = currentRoute == Routes.ISLAND_MAP_EDITOR ||
+            (pagerState.settledPage == TopDestination.Tasks.ordinal && !onSubPage)
+
+        // PI 解包就绪后刷新一次岛屿缓存列表，避免冷启动首帧 installedDir() 尚未提交
+        LaunchedEffect(state.projectState is ProjectState.Ready) {
+            if (state.projectState is ProjectState.Ready) {
+                islandMapViewModel.refreshIslands()
+            }
+        }
+
+        // 跟踪后台虚拟屏 displayId 并实时执行浮窗隔离：无障碍或虚拟屏停止时立即撤窗
+        LaunchedEffect(
+            state.remoteAccess.configuredBackend,
+            state.privilegedServiceConnected,
+            state.runner.phase,
+            isMapUiVisible,
+            isFloatingMinimapActive,
+        ) {
+            if (state.remoteAccess.configuredBackend == RemoteBackend.ACCESSIBILITY || !state.privilegedServiceConnected) {
+                activeVirtualDisplayId = DefaultDisplayConfig.DISPLAY_NONE
+                floatingMinimapController.enforceIsolation(backendMode, activeVirtualDisplayId)
+                return@LaunchedEffect
+            }
+            while (isActive) {
+                val vdId = servicePort.callWithTimeout(2.seconds) { it.virtualDisplayId }
+                    ?: DefaultDisplayConfig.DISPLAY_NONE
+                activeVirtualDisplayId = vdId
+                floatingMinimapController.enforceIsolation(backendMode, vdId)
+                if (!isMapUiVisible && !isFloatingMinimapActive) break
+                delay(2_000L)
+            }
+        }
+
+        // 任务页可见且正在运行时轮询小地图位姿（编辑器页由 IslandMapEditorScreen 自己管理）
+        val pollOnTasksTab = pagerState.settledPage == TopDestination.Tasks.ordinal &&
+            !onSubPage &&
+            state.runner.phase.isBusy
+        LaunchedEffect(currentRoute, pollOnTasksTab) {
+            if (currentRoute == Routes.ISLAND_MAP_EDITOR) return@LaunchedEffect
+            if (pollOnTasksTab) {
+                // 等待编辑器退场转场完成后的 DisposableEffect.onDispose，防止刚开启就被停掉
+                delay(400L)
+                islandMapViewModel.startLivePolling()
+            } else {
+                islandMapViewModel.stopLivePolling()
+            }
+        }
+
+        val openMapEditor: () -> Unit = {
+            navController.navigate(Routes.ISLAND_MAP_EDITOR) { launchSingleTop = true }
+        }
+        val toggleFloatingMinimap: (Boolean) -> Unit = { enable ->
+            if (!enable) {
+                floatingMinimapController.dismiss()
+            } else {
+                val targetId = islandMapState.selectedIslandId
+                    ?: islandMapState.islands.firstOrNull()?.islandId
+                val shown = floatingMinimapController.show(targetId, backendMode, activeVirtualDisplayId)
+                if (!shown) {
+                    when {
+                        state.remoteAccess.configuredBackend == RemoteBackend.ACCESSIBILITY ->
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.map_floating_disabled_accessibility),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        !FloatingMinimapController.canEnableFloatingMinimap(backendMode, activeVirtualDisplayId) ->
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.map_floating_disabled_no_vd),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        !android.provider.Settings.canDrawOverlays(context) ->
+                            viewModel.onIntent(SessionIntent.RequestSystemPermission(SystemPermission.Overlay))
+                        else ->
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.map_empty_title),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                    }
+                }
+            }
+        }
+        // 通过既有 SessionViewModel / RunLauncher 流程拉起单次建图或增量更新任务，完整保留前置检查与确认弹窗
+        val runMapTask: (String) -> Unit = { taskName ->
+            val latest = viewModel.uiState.value
+            val active = latest.activeConfiguration
+            val supported = latest.taskCatalog.any { group ->
+                group.tasks.any { it.taskName == taskName }
+            }
+            when {
+                latest.configurationLocked ->
+                    Toast.makeText(context, context.getString(R.string.msg_locked_while_running), Toast.LENGTH_SHORT).show()
+                active == null ->
+                    Toast.makeText(context, context.getString(R.string.msg_project_not_loaded), Toast.LENGTH_SHORT).show()
+                !supported ->
+                    Toast.makeText(context, context.getString(R.string.msg_no_executable_tasks), Toast.LENGTH_SHORT).show()
+                else -> {
+                    scope.launch {
+                        val tail = active.tasks.lastOrNull()
+                        val targetInstanceId = if (tail?.taskName == taskName) {
+                            if (!tail.enabled) {
+                                viewModel.onIntent(SessionIntent.ToggleTask(active.id, tail.instanceId, true))
+                                withTimeoutOrNull(2_000L) {
+                                    viewModel.uiState.first { s ->
+                                        s.activeConfiguration?.tasks?.any {
+                                            it.instanceId == tail.instanceId && it.enabled
+                                        } == true
+                                    }
+                                }
+                            }
+                            tail.instanceId
+                        } else {
+                            val existingIds = active.tasks.mapTo(HashSet(active.tasks.size)) { it.instanceId }
+                            viewModel.onIntent(SessionIntent.ConfirmAddTasks(active.id, listOf(taskName)))
+                            val updated = withTimeoutOrNull(2_000L) {
+                                viewModel.uiState.first { s ->
+                                    s.activeConfiguration?.tasks?.any {
+                                        it.taskName == taskName && it.instanceId !in existingIds
+                                    } == true
+                                }
+                            }
+                            updated?.activeConfiguration?.tasks
+                                ?.lastOrNull { it.taskName == taskName && it.instanceId !in existingIds }
+                                ?.instanceId
+                        }
+                        if (targetInstanceId != null) {
+                            navController.popBackStack(Routes.ISLAND_MAP_EDITOR, inclusive = true)
+                            pagerState.animateScrollToPage(TopDestination.Tasks.ordinal)
+                            viewModel.onIntent(SessionIntent.Start(startFromInstanceId = targetInstanceId))
+                        }
+                    }
+                }
+            }
+        }
+
         // 悬浮窗面板的「导出」：先把应用拉到前面，再由这条流打开 Activity 里的导出 sheet
         LaunchedEffect(overlayController) {
             overlayController.exportLogRequests.collect { exportSheetVisible = true }
+        }
+        // 透明小地图浮窗的「展开全屏编辑器」：同步选中岛屿并导航至编辑器路由
+        LaunchedEffect(floatingMinimapNavigator) {
+            floatingMinimapNavigator.expandRequests.collect { islandId ->
+                if (!islandId.isNullOrBlank()) {
+                    islandMapViewModel.selectIsland(islandId)
+                }
+                openMapEditor()
+            }
         }
         LaunchedEffect(Unit) {
             viewModel.effects.collect { effect ->
@@ -593,6 +764,12 @@ fun AppRoot(
                         onEnterFullscreen = { previewFullscreen = true },
                         onExportLogs = { exportSheetVisible = true },
                         onIntent = viewModel::onIntent,
+                        islandMapState = islandMapState,
+                        backendMode = backendMode,
+                        activeVirtualDisplayId = activeVirtualDisplayId,
+                        isFloatingMinimapActive = isFloatingMinimapActive,
+                        onOpenMapEditor = openMapEditor,
+                        onToggleFloatingMinimap = toggleFloatingMinimap,
                         modifier = Modifier.fillMaxSize(),
                     )
                     TopDestination.Schedule -> ScheduleScreen(
@@ -770,6 +947,77 @@ fun AppRoot(
                         },
                     )
                 }
+                subPage(Routes.ISLAND_MAP_EDITOR) {
+                    val exportMapLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.CreateDocument("application/zip"),
+                    ) { uri ->
+                        if (uri == null) return@rememberLauncherForActivityResult
+                        if (islandMapViewModel.uiState.value.selectedIslandId == null) return@rememberLauncherForActivityResult
+                        val output = runCatching { context.contentResolver.openOutputStream(uri) }.getOrNull()
+                        if (output == null) {
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.map_msg_export_failed),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            return@rememberLauncherForActivityResult
+                        }
+                        islandMapViewModel.exportCurrentIslandZip(output)
+                    }
+                    val importMapLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.OpenDocument(),
+                    ) { uri ->
+                        if (uri == null) return@rememberLauncherForActivityResult
+                        val input = runCatching { context.contentResolver.openInputStream(uri) }.getOrNull()
+                        if (input == null) {
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.map_msg_import_failed),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            return@rememberLauncherForActivityResult
+                        }
+                        islandMapViewModel.importIslandZip(input)
+                    }
+                    IslandMapEditorScreen(
+                        viewModel = islandMapViewModel,
+                        backendMode = backendMode,
+                        activeVirtualDisplayId = activeVirtualDisplayId,
+                        isFloatingMinimapActive = isFloatingMinimapActive,
+                        onToggleFloatingMinimap = toggleFloatingMinimap,
+                        onRunInitMap = { runMapTask(TASK_ISLAND_MAP_INIT) },
+                        onRunUpdateMap = { runMapTask(TASK_ISLAND_MAP_UPDATE) },
+                        onRequestExportZip = { islandId ->
+                            try {
+                                exportMapLauncher.launch("petitmeow_island_${islandId}.zip")
+                            } catch (_: ActivityNotFoundException) {
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.config_picker_unavailable),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        },
+                        onRequestImportZip = {
+                            try {
+                                importMapLauncher.launch(
+                                    arrayOf(
+                                        "application/zip",
+                                        "application/x-zip-compressed",
+                                        "application/octet-stream",
+                                    ),
+                                )
+                            } catch (_: ActivityNotFoundException) {
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.config_picker_unavailable),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        },
+                        onNavigateBack = { navController.popBackStack() },
+                    )
+                }
                 subPage(
                     route = Routes.APP_LOG_DETAIL,
                     arguments = listOf(
@@ -891,6 +1139,9 @@ fun AppRoot(
         }
     }
 }
+
+private const val TASK_ISLAND_MAP_INIT = "PetitIslandMapInit"
+private const val TASK_ISLAND_MAP_UPDATE = "PetitIslandMapUpdate"
 
 private fun openAppDetails(context: Context) {
     val intent = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
