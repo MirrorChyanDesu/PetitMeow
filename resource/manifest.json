@@ -81,10 +81,10 @@
       "path": "resource/model/detect/fishing/fish_n_640.onnx",
       "role": "fish_shadow_detector",
       "required": false,
-      "size": 9795159,
-      "sha256": "a53adcfab41acd0ad841f0a260f8e317dd6563d57038ecbc6c4bd526b72abb2c",
+      "size": 4978850,
+      "sha256": "5d434b9de5d5c10d2b2dc042fa358d0d2124a37d5e0f5738b5cb5bd6ac307639",
       "license": "GPL-3.0-only / AGPL-3.0-only",
-      "source": "mywen35-beep/XXB assets/local/fish/fish_n_640.onnx (2026-12-05 main via architect9331/MaaPetit)"
+      "source": "mywen35-beep/XXB assets/local/fish/fish_n_640.onnx (2026-12-05 main via architect9331/MaaPetit; fp16-weights)"
     }
   ]
 }

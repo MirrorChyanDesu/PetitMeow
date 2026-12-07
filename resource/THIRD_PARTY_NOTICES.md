@@ -31,7 +31,7 @@
 | `resource/model/ocr/det.onnx` | PP-OCRv6 文本检测 | 是（OCR） | `9893172` | `66c0f34caaf432553710fd9973a7134d8cf924db7109310c3d2562dcc39b209d` | MaaCommonAssets (`MIT`) / PaddleOCR (`Apache-2.0`) |
 | `resource/model/ocr/rec.onnx` | PP-OCRv6 文本识别 | 是（OCR） | `21146753` | `7dcf6298d77d2a6eb44c1ebeed990826ca895a9c68d955a3eace00763d052949` | MaaCommonAssets (`MIT`) / PaddleOCR (`Apache-2.0`) |
 | `resource/model/ocr/keys.txt` | PP-OCRv6 字典 | 是（OCR） | `74947` | `b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d` | MaaCommonAssets (`MIT`) / PaddleOCR (`Apache-2.0`) |
-| `resource/model/detect/fishing/fish_n_640.onnx` | 鱼影检测（640×640 YOLO） | 否（可选） | `9795159` | `a53adcfab41acd0ad841f0a260f8e317dd6563d57038ecbc6c4bd526b72abb2c` | `mywen35-beep/XXB`（`GPL-3.0-only` / Ultralytics `AGPL-3.0`） |
+| `resource/model/detect/fishing/fish_n_640.onnx` | 鱼影检测（640×640 YOLO，`fp16-weights`） | 否（可选） | `4978850` | `5d434b9de5d5c10d2b2dc042fa358d0d2124a37d5e0f5738b5cb5bd6ac307639` | `mywen35-beep/XXB`（`GPL-3.0-only` / Ultralytics `AGPL-3.0`） |
 | `resource/data/redeem_codes.json` | 内置公测兑换码清单（11 项，更新于 `2026-12-04`） | 是（兑换任务） | `235` | `d5548256f305be9e16d9627c19ee8bcf07a146cc7c8691050d48a96f7909a9bf` | 只读复制自 `architect9331/MaaPetit` `resource/data/redeem_codes.json`（`AGPL-3.0-only`，仅本地离线读取） |
 | `resource/icon.png` | 默认应用与 PI 图标 | 否 | `524219` | `480bf808781592c2b163c92c4f7e30329267893f9235fb36829ca1ec2a4985ee` | 复用自 `architect9331/MaaPetit` `resource/icon.png`（保留原作者及相关权利人权益） |
 

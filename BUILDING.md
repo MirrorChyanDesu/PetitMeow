@@ -195,7 +195,7 @@ pwsh -NoProfile -File scripts/build-agent.ps1 -HostOnly
 | `resource/model/ocr/det.onnx` | PP-OCRv6 small 文本检测 | 是 | `9893172` | `66c0f34caaf432553710fd9973a7134d8cf924db7109310c3d2562dcc39b209d` | `MIT AND Apache-2.0` |
 | `resource/model/ocr/rec.onnx` | PP-OCRv6 small 文本识别 | 是 | `21146753` | `7dcf6298d77d2a6eb44c1ebeed990826ca895a9c68d955a3eace00763d052949` | `MIT AND Apache-2.0` |
 | `resource/model/ocr/keys.txt` | PP-OCRv6 词典 | 是 | `74947` | `b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d` | `MIT AND Apache-2.0` |
-| `resource/model/detect/fishing/fish_n_640.onnx` | 鱼影 YOLO 检测（640×640） | 否 | `9795159` | `a53adcfab41acd0ad841f0a260f8e317dd6563d57038ecbc6c4bd526b72abb2c` | `GPL-3.0-only / AGPL-3.0-only` |
+| `resource/model/detect/fishing/fish_n_640.onnx` | 鱼影 YOLO 检测（640×640，`fp16-weights`） | 否 | `4978850` | `5d434b9de5d5c10d2b2dc042fa358d0d2124a37d5e0f5738b5cb5bd6ac307639` | `GPL-3.0-only / AGPL-3.0-only` |
 | `resource/data/redeem_codes.json` | 11 个内置公测兑换码（`2026-12-04`） | 是 | `235` | `d5548256f305be9e16d9627c19ee8bcf07a146cc7c8691050d48a96f7909a9bf` | `AGPL-3.0-only` |
 | `resource/icon.png` | 默认应用与资源包图标 | 否 | `524219` | `480bf808781592c2b163c92c4f7e30329267893f9235fb36829ca1ec2a4985ee` | 见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) |
 
