@@ -3,6 +3,8 @@
   "name": "PetitMeow",
   "label": "星布喵 (PetitMeow)",
   "version": "0.3.0",
+  "mirrorchyan_rid": "PetitMeow",
+  "mirrorchyan_multiplatform": true,
   "welcome": [
     "## 欢迎使用\n欢迎使用星布喵 (PetitMeow) v0.3.0！本资源包面向《星布谷地》（Petit Planet）Android 端自动化，基于 MaaFramework Project Interface V2 构建，现已完整支持 28 项任务与 6 套一键预设。",
     "## 独立开源与隐私声明\nPetitMeow 是独立开源项目，与 Aliothmoon（MaaFwApp）及 architect9331（MaaPetit）无隶属关系。本项目默认关闭遥测且默认绝不上传截图；仅在你于设置页主动开启并同意后，才会匿名上报崩溃堆栈与脱敏失败摘要；仅在额外单独开启故障截图开关后，才附带最多 1 张已涂黑右下角 UID 的脱敏截图（<= 250 KiB），绝不上传账号隐私。本工具仅通过公开图像识别与模拟触控运行，不读取或修改游戏内存。",
