@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-08
+
 ### ✨ Features
 
 - (Unified Navigation Architecture Overhaul, Auto-Navigate-to-Coast & Resident Chat Parity) Ported and mobile-adapted all 9 live-tuned iterations from `pr/woodcutting-minimap` plus upstream `MaaPetit v0.2.0` and PR `#33`, normalizing all 9 navigation-capable tasks onto canonical `petit::nav::NavSession` (`Woodcutting`, `CoastalFishing`, `RiverFishing`, `BazaarFishing`, `CoastalPickup`, `BugCatch`, `TongsCatch`, `NpcChat`, `AutoNavigate`, `NavigateToCoast`):

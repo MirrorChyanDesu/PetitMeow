@@ -8,6 +8,8 @@
 
 ## [待发布]
 
+## [0.3.0] - 2026-12-08
+
 ### ✨ 新功能
 
 - (统一寻路架构全面升级、自动寻海与友邻聊天全特性) 完整移植并移动端适配 `pr/woodcutting-minimap` 全部 9 轮实机调教算法与上游 `MaaPetit v0.2.0` / PR `#33` 核心特性，将全部 9 项导航相关任务统一规整至 `petit::nav::NavSession`（`Woodcutting` / `CoastalFishing` / `RiverFishing` / `BazaarFishing` / `CoastalPickup` / `BugCatch` / `TongsCatch` / `NpcChat` / `AutoNavigate` / `NavigateToCoast`）：
