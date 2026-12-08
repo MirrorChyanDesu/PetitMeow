@@ -2,12 +2,13 @@
 # -*- coding: utf-8 -*-
 """CI 辅助工具：检查 main 距上次发布是否有新提交，并计算兼容 SemVer 2.0.0 的预览版号。
 
-供 `.github/workflows/nightly-preview.yml` 调用，也支持本地离线单测。
+供 `.github/workflows/ci.yml` 与 `.github/workflows/nightly-preview.yml` 调用，也支持本地离线单测。
 - 预览版 tag 格式：`v<major>.<minor>.<patch>-preview.<YYYYMMDD>.<commit_count>`
   （若当前最新基线为 `-rc.N` 等字典序高于 `preview` 的预发布 tag，则生成
   `v<major>.<minor>.<patch>-<pre>.preview.<YYYYMMDD>.<commit_count>` 以保持严格单调递增）。
 - 在 release body 中写入不可见 HTML 注释 `<!-- petitmeow-commit: <40-hex-sha> -->`，
-  用于每日定时任务精确判断是否已有新提交（零误判、无更新直接跳过构建）。
+  用于精确判断是否已有新提交；若 `HEAD` 已打正式发布 tag（如 `v0.3.0`）或仅变更 CI/文档/辅助脚本，
+  则自动跳过重复构建与预览版发布，避免与 `release.yml` 冲突或产生多余 Pre-release。
 """
 from __future__ import annotations
 
@@ -34,6 +35,33 @@ MIN_BASE_VERSION = (0, 2, 3)
 # 须与 build-logic/.../GitVersion.kt 及 .github/workflows/_build-and-check.yml 保持一致。
 VERSION_CODE_OFFSET = 560
 
+# 影响 APK、C++ Agent、资源包产物或 Android 构建结果的路径前缀/精确文件。
+# 仅修改 `.github/`、`docs/`、README、CI 辅助脚本或基准脚本时，不需要重编 APK 或发布新预览版。
+BUILD_RELEVANT_PREFIXES = (
+    "app/",
+    "agent/",
+    "modules/",
+    "resource/",
+    "build-logic/",
+    "gradle/",
+    "licenses/",
+)
+BUILD_RELEVANT_FILES = frozenset(
+    {
+        "build.gradle.kts",
+        "settings.gradle.kts",
+        "gradle.properties",
+        "gradlew",
+        "gradlew.bat",
+        "petitmeow.pi-profile.yaml",
+        "LICENSE",
+        "THIRD_PARTY_NOTICES.md",
+        "scripts/build-agent.ps1",
+        "scripts/build-resource-pack.ps1",
+        "scripts/setup_maa_framework.py",
+    }
+)
+
 
 def parse_semver_tuple(raw: str) -> tuple[int, int, int, str] | None:
     m = TAG_SEMVER_RE.match(raw.strip())
@@ -44,6 +72,24 @@ def parse_semver_tuple(raw: str) -> tuple[int, int, int, str] | None:
 
 def is_preview_tag(tag: str) -> bool:
     return bool(PREVIEW_TAG_RE.match(tag.strip()))
+
+
+def is_release_tag(tag: str) -> bool:
+    """判断 tag 是否为由 `release.yml` 接管的非预览 SemVer 发布标签（如 v0.3.0 / v0.3.0-rc.1）。"""
+    t = tag.strip()
+    return t.startswith("v") and parse_semver_tuple(t) is not None and not is_preview_tag(t)
+
+
+def is_build_relevant_path(path: str) -> bool:
+    """判断单个仓库相对路径是否会影响 APK、Agent 二进制或资源包产物。"""
+    norm = path.strip().replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    if not norm:
+        return False
+    if norm in BUILD_RELEVANT_FILES:
+        return True
+    return any(norm.startswith(prefix) for prefix in BUILD_RELEVANT_PREFIXES)
 
 
 def extract_commit_from_body(body: str | None) -> str | None:
@@ -194,6 +240,50 @@ def find_latest_non_preview_tag(repo: Path) -> str | None:
     return out if out and parse_semver_tuple(out) is not None else None
 
 
+def find_head_release_tag(repo: Path) -> str | None:
+    """返回直接指向当前 HEAD 的正式发布标签（排除预览版 tag），若无则返回 None。"""
+    raw = _git(repo, "tag", "--points-at", "HEAD", check=False)
+    candidates = [t.strip() for t in raw.splitlines() if is_release_tag(t)]
+    if not candidates:
+        return None
+
+    def sort_key(tag: str) -> tuple[int, int, int, int, str]:
+        parsed = parse_semver_tuple(tag)
+        assert parsed is not None
+        major, minor, patch, pre = parsed
+        # 正式版优先于同核心版本的 alpha/beta/rc
+        return (major, minor, patch, 1 if not pre else 0, tag)
+
+    candidates.sort(key=sort_key, reverse=True)
+    return candidates[0]
+
+
+def has_build_relevant_changes(repo: Path, last_sha: str | None, head_sha: str) -> bool:
+    """判断上次发布到 HEAD 之间是否存在影响构建产物的源码/资源改动。"""
+    if not last_sha or not HEX_SHA_RE.match(last_sha):
+        return True
+    if last_sha.lower() == head_sha.lower():
+        return False
+    chk = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", last_sha, head_sha],
+        cwd=str(repo),
+        capture_output=True,
+    )
+    if chk.returncode != 0:
+        return True
+    diff_out = _git(
+        repo,
+        "-c",
+        "core.quotepath=false",
+        "diff",
+        "--name-only",
+        f"{last_sha}..{head_sha}",
+        check=False,
+    )
+    changed_paths = [line.strip() for line in diff_out.splitlines() if line.strip()]
+    return any(is_build_relevant_path(p) for p in changed_paths)
+
+
 def build_changelog(repo: Path, last_sha: str | None, head_sha: str, limit: int = 60) -> tuple[str, int]:
     """生成上次发布到 HEAD 的提交清单（Markdown 列表）及总提交数。"""
     has_ancestor = False
@@ -280,8 +370,13 @@ def main() -> int:
         return out if out and HEX_SHA_RE.match(out) else None
 
     last_tag, last_sha, last_is_pre = find_last_release_commit(releases, resolve_tag_sha=resolve_tag)
+    head_release_tag = find_head_release_tag(repo)
+    skip_for_release_tag = bool(head_release_tag) and (not args.force)
     has_changes = (last_sha is None) or (last_sha != head_sha)
-    should_build = (has_changes or args.force) and (not args.dry_run)
+    has_build_changes = has_build_relevant_changes(repo, last_sha, head_sha) if has_changes else False
+    should_build = (not args.dry_run) and (
+        args.force or ((not skip_for_release_tag) and has_changes and has_build_changes)
+    )
 
     latest_base_tag = find_latest_non_preview_tag(repo)
     manifest_ver = read_manifest_version(repo) or "0.2.0"
@@ -299,12 +394,20 @@ def main() -> int:
     if args.changelog_out:
         Path(args.changelog_out).write_text(changelog_md + "\n", encoding="utf-8", newline="\n")
 
-    if not has_changes and not args.force:
+    if skip_for_release_tag:
+        reason = f"HEAD ({head_short}) 已存在正式发布标签 {head_release_tag}，由 Tag Release 负责构建发布，跳过重复预览构建"
+    elif not has_changes and not args.force:
         reason = f"HEAD ({head_short}) 与上次发布 {last_tag} 一致，无新提交"
+    elif has_changes and not has_build_changes and not args.force:
+        reason = f"距 {last_tag} ({(last_sha or 'unknown')[:7]}) 新增 {new_commit_count} 条提交，但仅涉及 CI/文档/辅助脚本（无 APK/Agent/资源包改动），跳过预览发布"
     elif args.dry_run:
-        reason = f"dry-run 模式（has_changes={has_changes}, next={preview_tag}）"
+        reason = f"dry-run 模式（has_changes={has_changes}, has_build_changes={has_build_changes}, next={preview_tag}）"
+    elif head_release_tag and args.force:
+        reason = f"HEAD ({head_short}) 已存在发布标签 {head_release_tag}，但已指定 force=true 强制构建 {preview_tag}"
     elif not has_changes and args.force:
         reason = f"无新提交，但已指定 force=true 强制构建 {preview_tag}"
+    elif not has_build_changes and args.force:
+        reason = f"仅涉及非构建产物文件，但已指定 force=true 强制构建 {preview_tag}"
     elif last_tag:
         reason = f"检测到距 {last_tag} ({(last_sha or 'unknown')[:7]}) 新增 {new_commit_count} 条提交"
     else:
@@ -313,6 +416,9 @@ def main() -> int:
     outputs = {
         "should_build": "true" if should_build else "false",
         "has_changes": "true" if has_changes else "false",
+        "has_build_changes": "true" if has_build_changes else "false",
+        "skip_for_release_tag": "true" if skip_for_release_tag else "false",
+        "head_release_tag": head_release_tag or "",
         "head_sha": head_sha,
         "head_short": head_short,
         "commit_count": str(commit_count),

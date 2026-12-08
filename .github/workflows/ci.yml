@@ -23,7 +23,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # main 分支历史提交不中途取消，避免连续推送或发版时在提交记录留下红色的“已取消”叉号
+  cancel-in-progress: false
 
 jobs:
   prepare-preview:
@@ -34,6 +35,9 @@ jobs:
       contents: read
     outputs:
       should_publish: ${{ steps.check.outputs.should_publish }}
+      skip_for_release_tag: ${{ steps.check.outputs.skip_for_release_tag }}
+      has_build_changes: ${{ steps.check.outputs.has_build_changes }}
+      head_release_tag: ${{ steps.check.outputs.head_release_tag }}
       head_sha: ${{ steps.check.outputs.head_sha }}
       head_short: ${{ steps.check.outputs.head_short }}
       last_tag: ${{ steps.check.outputs.last_tag }}
@@ -88,6 +92,37 @@ jobs:
             echo "should_publish=false" >> "${GITHUB_OUTPUT}"
           fi
 
+      - name: 写入执行摘要
+        env:
+          HEAD_SHORT: ${{ steps.check.outputs.head_short }}
+          HEAD_RELEASE_TAG: ${{ steps.check.outputs.head_release_tag }}
+          LAST_TAG: ${{ steps.check.outputs.last_tag }}
+          SKIP_FOR_RELEASE_TAG: ${{ steps.check.outputs.skip_for_release_tag }}
+          HAS_BUILD_CHANGES: ${{ steps.check.outputs.has_build_changes }}
+          SHOULD_PUBLISH: ${{ steps.check.outputs.should_publish }}
+          PREVIEW_TAG: ${{ steps.check.outputs.preview_tag }}
+          REASON: ${{ steps.check.outputs.reason }}
+        run: |
+          {
+            echo "## CI 版本与构建决策"
+            echo ""
+            echo "| 项目 | 值 |"
+            echo "| :--- | :--- |"
+            echo "| 当前提交 | \`${HEAD_SHORT}\` |"
+            echo "| 正式发布标签 | \`${HEAD_RELEASE_TAG:-（无）}\` |"
+            echo "| 上次发布 | \`${LAST_TAG:-（无历史发布）}\` |"
+            echo "| 涉及产物改动 | \`${HAS_BUILD_CHANGES}\` |"
+            echo "| 自动发布预发行版 | \`${SHOULD_PUBLISH}\`（目标：\`${PREVIEW_TAG}\`） |"
+            echo "| 判定原因 | ${REASON} |"
+            if [[ "${SKIP_FOR_RELEASE_TAG}" == "true" ]]; then
+              echo ""
+              echo "> 当前提交已绑定正式发布标签 \`${HEAD_RELEASE_TAG}\`，由 **Tag Release** 工作流执行全量检查与发版，本工作流已干净跳过重复构建。"
+            elif [[ "${HAS_BUILD_CHANGES}" != "true" && "${SHOULD_PUBLISH}" != "true" ]]; then
+              echo ""
+              echo "> 本次提交仅涉及 CI / 文档 / 辅助脚本，仅执行静态校验与 C++20 单测，已干净跳过 Android APK 重编与预览发布。"
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"
+
       - name: 上传变更日志
         if: steps.check.outputs.should_publish == 'true'
         uses: actions/upload-artifact@v4
@@ -99,14 +134,15 @@ jobs:
   build-and-check:
     name: 提交检查与 App 自动构建
     needs: prepare-preview
+    if: github.event_name == 'workflow_dispatch' || needs.prepare-preview.outputs.skip_for_release_tag != 'true'
     uses: ./.github/workflows/_build-and-check.yml
     permissions:
       contents: read
     with:
-      run_unit_tests: true
-      build_apk: ${{ github.event_name == 'push' || inputs.build_apk }}
-      build_resource_packs: ${{ github.event_name == 'push' || inputs.build_apk }}
-      upload_artifacts: true
+      run_unit_tests: ${{ github.event_name == 'workflow_dispatch' || needs.prepare-preview.outputs.has_build_changes == 'true' }}
+      build_apk: ${{ (github.event_name == 'workflow_dispatch' && inputs.build_apk) || (github.event_name == 'push' && needs.prepare-preview.outputs.has_build_changes == 'true') }}
+      build_resource_packs: ${{ (github.event_name == 'workflow_dispatch' && inputs.build_apk) || (github.event_name == 'push' && needs.prepare-preview.outputs.has_build_changes == 'true') }}
+      upload_artifacts: ${{ (github.event_name == 'workflow_dispatch' && inputs.build_apk) || (github.event_name == 'push' && needs.prepare-preview.outputs.has_build_changes == 'true') }}
       artifact_name: petitmeow-main-${{ github.sha }}
       artifact_retention_days: 14
       version_name: ${{ needs.prepare-preview.outputs.should_publish == 'true' && needs.prepare-preview.outputs.preview_version || '' }}
